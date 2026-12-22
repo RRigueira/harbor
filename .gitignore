@@ -1,0 +1,10 @@
+.build/
+Harbor.app/
+Harbor*.zip
+Harbor*.sha256
+*.xcodeproj
+.DS_Store
+.sentryclirc
+xcuserdata/
+*.xcuserstate
+DerivedData/

@@ -1,0 +1,29 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+jobs:
+  release:
+    runs-on: macos-14
+    env:
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches Info.plist
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PLIST=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Sources/Harbor/Info.plist)
+          test "$VERSION" = "$PLIST"
+      - name: Build zip
+        run: make dist
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Harbor-*.zip
+            Harbor.zip
+            Harbor-*.zip.sha256
+          generate_release_notes: true

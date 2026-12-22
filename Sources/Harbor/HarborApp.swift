@@ -1,0 +1,45 @@
+import AppKit
+import SwiftUI
+
+@main
+struct HarborApp: App {
+    @State private var session = HarborSession()
+
+    init() {
+        SentryReporting.install()
+        Diagnostics.install()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView(session: session)
+                .frame(minWidth: 1180, minHeight: 740)
+        }
+        .defaultSize(width: 1440, height: 960)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Harbor") {
+                    session.shell.showAbout = true
+                }
+            }
+            CommandGroup(after: .appInfo) {
+                Button("Buy me a coffee…") {
+                    NSWorkspace.shared.open(HarborLinks.coffee)
+                }
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("New task") {
+                    session.addTask()
+                }
+                .keyboardShortcut("n")
+            }
+            CommandGroup(after: .help) {
+                Button("Suggest a source…") { session.shell.feedbackKind = .source }
+                Button("Send a suggestion…") { session.shell.feedbackKind = .suggestion }
+                Button("Report a problem…") { session.shell.feedbackKind = .problem }
+                Divider()
+                Button("Open diagnostics folder") { Diagnostics.openFolder() }
+            }
+        }
+    }
+}

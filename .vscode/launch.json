@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:harbor}",
+            "name": "Debug Harbor",
+            "target": "Harbor",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Harbor"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:harbor}",
+            "name": "Release Harbor",
+            "target": "Harbor",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Harbor"
+        }
+    ]
+}
