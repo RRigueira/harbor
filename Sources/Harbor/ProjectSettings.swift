@@ -14,6 +14,7 @@ struct ProjectSettings: View {
             general
             repositories
             slack
+            mail
             work
             connectedAccounts
         }
@@ -107,6 +108,30 @@ struct ProjectSettings: View {
         }
     }
 
+    private var mail: some View {
+        let rules = session.mailRules.filter { $0.projectId == project.id }
+        return card("Mail rules", count: rules.count) {
+            note(SparkMail.isInstalled
+                ? "Spark mail from the last 90 days matching any rule shows in this project's Info tab."
+                : "Spark was not found on this Mac.")
+            ForEach(rules) { rule in
+                row(rule.value, rule.label) {
+                    Button("Remove") { session.removeMailRule(rule) }
+                        .buttonStyle(ListAction())
+                        .accessibilityLabel("Remove \(rule.value)")
+                }
+            }
+            HStack(spacing: 8) {
+                field("Domain, address or words, e.g. client.com", text: $session.newMailRule)
+                    .onSubmit { session.addMailRule() }
+                Button("Add rule") { session.addMailRule() }
+                    .buttonStyle(ListAction(accent: true))
+                    .fixedSize()
+                    .disabled(session.newMailRule.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
+            }
+        }
+    }
+
     private var work: some View {
         let choices = session.workChoices.filter {
             workSearch.isEmpty || $0.label.localizedCaseInsensitiveContains(workSearch)
@@ -165,6 +190,7 @@ struct ProjectSettings: View {
             ("Slack", ChannelSecrets.savedSlackWorkspaces().map(\.name)),
             ("Jira", jira),
             ("Trello", WorkServiceSecrets.trelloAccounts().map(\.name)),
+            ("Mail", SparkMail.isInstalled ? ["Spark on this Mac"] : []),
         ]
         accounts = found.map { ($0.0, $0.1.isEmpty ? "Not connected" : $0.1.joined(separator: ", ")) }
     }

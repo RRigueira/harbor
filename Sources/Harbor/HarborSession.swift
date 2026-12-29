@@ -91,6 +91,8 @@ final class HarborSession {
     var isSlackBusy = false
     @ObservationIgnored private var workLoad: Task<Void, Never>?
     @ObservationIgnored private var workProjectId: String?
+    var mailRules: [ProjectMailRule] = []
+    var newMailRule = ""
     var workSources: [WorkSource] = []
     var workItems: [WorkItem] = []
     var workChoices: [WorkSource] = []
@@ -368,6 +370,8 @@ final class HarborSession {
         loadProjectSecrets()
         loadProjectSlackChannels()
         loadProjectWork()
+        newMailRule = ""
+        mailRules = store.mailRules()
         loadProjectAI()
         refreshSelected()
     }
@@ -410,6 +414,27 @@ final class HarborSession {
         showNewProject = false
         selectUserProject(id: id)
         beginAddRepo(projectId: id)
+    }
+
+    func addMailRule() {
+        let value = newMailRule.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let projectId = selectedUserProjectId, value.count > 2 else { return }
+        store.addMailRule(ProjectMailRule(projectId: projectId, value: value))
+        newMailRule = ""
+        applyMailRules()
+    }
+
+    func removeMailRule(_ rule: ProjectMailRule) {
+        store.removeMailRule(rule)
+        applyMailRules()
+    }
+
+    private func applyMailRules() {
+        mailRules = store.mailRules()
+        Task {
+            await ChannelPipeline.shared.syncSpark()
+            items = await ChannelBridge.cachedItems()
+        }
     }
 
     func renameProject(id: String, to newName: String) {

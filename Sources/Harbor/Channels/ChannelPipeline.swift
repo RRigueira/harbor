@@ -68,6 +68,7 @@ actor ChannelPipeline {
         if let row = mail.row { store.setCursor("mail.row", to: Double(row)) }
         if let scan = mail.scan { store.setCursor("mail.scan", to: scan.timeIntervalSince1970) }
 
+        syncSpark()
         store.removeDuplicateSlackItems()
         await nameSlackUsers()
 
@@ -78,7 +79,8 @@ actor ChannelPipeline {
         // A repo added later, or pull requests loaded since, can place an item
         // that has no project. This stays local and never calls Grok.
         let projectIds = Set(projects.map(\.id))
-        for var item in store.items() where projectIds.isDisjoint(with: item.projectIds) {
+        // Spark mail is filed by the project rules, not by repo.
+        for var item in store.items() where !item.id.hasPrefix(SparkMail.itemPrefix) && projectIds.isDisjoint(with: item.projectIds) {
             let found = ProjectMatcher.deterministic(item, projects: projects, store: store)
             guard !found.isEmpty, found != item.projectIds else { continue }
             item.projectIds = found
@@ -87,6 +89,22 @@ actor ChannelPipeline {
 
         lastNotes = notes
         return store.items()
+    }
+
+    /// Makes the stored Spark mail match what the rules find now.
+    func syncSpark() {
+        guard store.isOpen, let found = SparkMail.messages(rules: store.mailRules()) else { return }
+        var stored: [String: ChannelItem] = [:]
+        for item in store.items() where item.id.hasPrefix(SparkMail.itemPrefix) {
+            stored[item.id] = item
+        }
+        for item in found where stored[item.id]?.projectIds != item.projectIds
+            || stored[item.id]?.bodyText != item.bodyText || stored[item.id]?.author != item.author {
+            store.upsert(item)
+        }
+        for id in Set(stored.keys).subtracting(found.map(\.id)) {
+            store.deleteItem(id: id)
+        }
     }
 
     /// Swaps stored Slack user ids for names. A failed lookup is retried next refresh.

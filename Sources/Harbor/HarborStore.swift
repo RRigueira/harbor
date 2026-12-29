@@ -191,6 +191,7 @@ final class HarborStore: @unchecked Sendable {
             exec("CREATE TABLE IF NOT EXISTS user_project_notes (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL, body_rtf BLOB)")
             exec("CREATE TABLE IF NOT EXISTS user_project_secrets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, file_name TEXT, created_at REAL NOT NULL)")
             exec("CREATE TABLE IF NOT EXISTS user_project_work (project_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, account_id TEXT NOT NULL, site TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (project_id, id))")
+            exec("CREATE TABLE IF NOT EXISTS user_project_mail_rules (project_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (project_id, value))")
             // Kept apart from items, so importing a message again cannot bring it back.
             exec("CREATE TABLE IF NOT EXISTS dismissed (id TEXT PRIMARY KEY)")
             exec("CREATE TABLE IF NOT EXISTS grok_pending (id TEXT PRIMARY KEY)")
@@ -389,6 +390,7 @@ final class HarborStore: @unchecked Sendable {
             exec("DELETE FROM user_project_assets WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_slack_channels WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_work WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_project_mail_rules WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_notes WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_secrets WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_projects WHERE id = ?", bind: [id])
@@ -575,6 +577,32 @@ final class HarborStore: @unchecked Sendable {
                 "DELETE FROM user_project_slack_channels WHERE project_id = ? AND team_id = ? AND channel_id = ?",
                 bind: [projectId, teamId, channelId]
             )
+        }
+    }
+
+    func mailRules() -> [ProjectMailRule] {
+        queue.sync {
+            query("SELECT project_id, value FROM user_project_mail_rules ORDER BY value ASC", bind: []) { stmt in
+                ProjectMailRule(projectId: string(stmt, 0), value: string(stmt, 1))
+            }
+        }
+    }
+
+    func addMailRule(_ rule: ProjectMailRule) {
+        queue.sync {
+            _ = exec("INSERT OR IGNORE INTO user_project_mail_rules (project_id, value) VALUES (?, ?)", bind: [rule.projectId, rule.value])
+        }
+    }
+
+    func removeMailRule(_ rule: ProjectMailRule) {
+        queue.sync {
+            _ = exec("DELETE FROM user_project_mail_rules WHERE project_id = ? AND value = ?", bind: [rule.projectId, rule.value])
+        }
+    }
+
+    func deleteItem(id: String) {
+        queue.sync {
+            _ = exec("DELETE FROM items WHERE id = ?", bind: [id])
         }
     }
 
