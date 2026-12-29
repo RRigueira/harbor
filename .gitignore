@@ -8,3 +8,5 @@ Harbor*.sha256
 xcuserdata/
 *.xcuserstate
 DerivedData/
+.swiftpm/
+local.mk

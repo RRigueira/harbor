@@ -17,6 +17,16 @@ swift build
 make clean
 ```
 
+## Signing
+
+Builds are ad-hoc signed, so macOS asks for Keychain access again after a rebuild. To keep "Always Allow", put a signing identity in `local.mk` (ignored by git):
+
+```make
+SIGN_ID := Apple Development: Your Name (XXXXXXXXXX)
+```
+
+`security find-identity -v -p codesigning` lists yours.
+
 ## Smoke checks
 
 1. `make run` opens Harbor.

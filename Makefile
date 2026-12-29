@@ -9,6 +9,9 @@ ZIP      := $(APP_NAME)-$(VERSION).zip
 SENTRY_ORG ?= dev-mi
 SENTRY_PROJECT ?= harbor
 EXEC_RESOURCES :=
+# Signing identity, "-" for ad-hoc. Set your own in local.mk (not committed).
+SIGN_ID ?= -
+-include local.mk
 
 .PHONY: build app run open zip dist tag clean sentry-dsym
 
@@ -29,8 +32,8 @@ app: build
 	for b in .build/release/*.bundle; do \
 		if [ -d "$$b" ]; then cp -R "$$b" $(APP_DIR)/Contents/Resources/; fi; \
 	done
-	codesign --force --sign - $(APP_DIR)/Contents/MacOS/$(APP_NAME)
-	codesign --force --sign - $(APP_DIR)
+	codesign --force --sign "$(SIGN_ID)" $(APP_DIR)/Contents/MacOS/$(APP_NAME)
+	codesign --force --sign "$(SIGN_ID)" $(APP_DIR)
 	$(MAKE) sentry-dsym
 	@echo "Built $(APP_DIR)"
 
