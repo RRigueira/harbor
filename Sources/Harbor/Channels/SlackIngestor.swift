@@ -13,7 +13,11 @@ enum SlackIngestor {
         "users:read",
     ]
 
-    static func ingest() async -> (items: [ChannelItem], note: String?) {
+    /// How far before the newest stored message to look for threads that gained replies.
+    private static let threadLookback: TimeInterval = 30 * 24 * 60 * 60
+
+    /// `since` holds the newest stored message per "team/channel".
+    static func ingest(since: [String: Date]) async -> (items: [ChannelItem], note: String?) {
         await ChannelSecrets.migrateLegacySlackWorkspace()
         let tokens: [(teamHint: String, token: String)] = ChannelSecrets.slackWorkspaces().compactMap { workspace in
             guard let token = ChannelSecrets.slackToken(teamId: workspace.teamId) else { return nil }
@@ -25,7 +29,7 @@ enum SlackIngestor {
         var notes: [String] = []
         for entry in tokens {
             do {
-                items.append(contentsOf: try await fetch(token: entry.token))
+                items.append(contentsOf: try await fetch(token: entry.token, since: since))
             } catch {
                 notes.append("\(entry.teamHint): \(error.localizedDescription)")
             }
@@ -33,13 +37,12 @@ enum SlackIngestor {
         return (items, notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
-    private static func fetch(token: String) async throws -> [ChannelItem] {
+    private static func fetch(token: String, since: [String: Date]) async throws -> [ChannelItem] {
         let auth = try await slack(path: "auth.test", token: token)
         guard (auth["ok"] as? Bool) == true else {
             throw ChannelHTTPError.api((auth["error"] as? String) ?? "Slack auth.test failed.")
         }
         let team = (auth["team_id"] as? String) ?? (auth["team"] as? String) ?? "slack"
-        let oldest = String(Int(ChannelText.backfillStart.timeIntervalSince1970))
         var channels: [[String: Any]] = []
         var cursor: String?
         for _ in 0..<10 {
@@ -60,6 +63,12 @@ enum SlackIngestor {
         for channel in channels {
             guard let id = channel["id"] as? String else { continue }
             let name = conversationName(channel)
+            let newest = since["\(team)/\(id)"]
+            let start = ChannelText.backfillStart
+            let oldest = String(Int(max(start, newest?.addingTimeInterval(-threadLookback) ?? start).timeIntervalSince1970))
+            let after = newest?.timeIntervalSince1970 ?? 0
+            var found: [ChannelItem] = []
+            var complete = true
             var historyCursor: String?
             for _ in 0..<6 {
                 var path = "conversations.history?channel=\(id)&limit=200&oldest=\(oldest)"
@@ -67,17 +76,30 @@ enum SlackIngestor {
                     path += "&cursor=\(historyCursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? historyCursor)"
                 }
                 let json = try await slack(path: path, token: token)
-                guard (json["ok"] as? Bool) == true else { break }
-                let messages = ChannelHTTP.array(json["messages"])
-                for message in messages {
-                    items.append(item(from: message, channelId: id, name: name, team: team))
-                    if let replies = message["reply_count"] as? Int, replies > 0, let ts = message["ts"] as? String {
-                        items.append(contentsOf: try await thread(channelId: id, ts: ts, name: name, team: team, token: token, oldest: oldest))
+                guard (json["ok"] as? Bool) == true else {
+                    complete = false
+                    break
+                }
+                for message in ChannelHTTP.array(json["messages"]) {
+                    let ts = message["ts"] as? String
+                    if Double(ts ?? "") ?? .infinity > after {
+                        found.append(item(from: message, channelId: id, name: name, team: team))
+                    }
+                    let replies = (message["reply_count"] as? Int) ?? 0
+                    let latest = (message["latest_reply"] as? String).flatMap(Double.init) ?? .infinity
+                    guard replies > 0, latest > after, let ts else { continue }
+                    let repliesAfter = newest.map { String($0.timeIntervalSince1970) } ?? oldest
+                    if let newReplies = try await thread(channelId: id, ts: ts, name: name, team: team, token: token, oldest: repliesAfter) {
+                        found.append(contentsOf: newReplies)
+                    } else {
+                        complete = false
                     }
                 }
                 historyCursor = (json["response_metadata"] as? [String: Any])?["next_cursor"] as? String
                 if historyCursor == nil || historyCursor?.isEmpty == true { break }
             }
+            // Keeping part of a channel would move its newest date past what failed.
+            if complete { items.append(contentsOf: found) }
         }
         return items
     }
@@ -220,11 +242,12 @@ enum SlackIngestor {
         }
     }
 
-    private static func thread(channelId: String, ts: String, name: String, team: String, token: String, oldest: String) async throws -> [ChannelItem] {
+    private static func thread(channelId: String, ts: String, name: String, team: String, token: String, oldest: String) async throws -> [ChannelItem]? {
         let path = "conversations.replies?channel=\(channelId)&ts=\(ts)&limit=200&oldest=\(oldest)"
         let json = try await slack(path: path, token: token)
-        guard (json["ok"] as? Bool) == true else { return [] }
-        return ChannelHTTP.array(json["messages"]).dropFirst().map {
+        guard (json["ok"] as? Bool) == true else { return nil }
+        // Slack returns the parent message whatever `oldest` says.
+        return ChannelHTTP.array(json["messages"]).filter { $0["ts"] as? String != ts }.map {
             item(from: $0, channelId: channelId, name: name, team: team)
         }
     }

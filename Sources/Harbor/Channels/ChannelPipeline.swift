@@ -14,7 +14,13 @@ actor ChannelPipeline {
         var notes: [String] = []
         var ingested: [ChannelItem] = []
 
-        ingested.append(contentsOf: AppleMailIngestor.ingest())
+        let stored = store.items()
+
+        let mail = AppleMailIngestor.ingest(
+            afterRow: store.cursor("mail.row").map { Int64($0) },
+            modifiedSince: store.cursor("mail.scan").map { Date(timeIntervalSince1970: $0) }
+        )
+        ingested.append(contentsOf: mail.items)
         if !AppleMailIngestor.access().readable {
             notes.append(AppleMailIngestor.access().detail)
         }
@@ -23,7 +29,7 @@ actor ChannelPipeline {
         ingested.append(contentsOf: gmail.items)
         if let note = gmail.note { notes.append("Gmail: \(note)") }
 
-        let slack = await SlackIngestor.ingest()
+        let slack = await SlackIngestor.ingest(since: newestSlackDates(in: stored))
         ingested.append(contentsOf: slack.items)
         if let note = slack.note { notes.append("Slack: \(note)") }
 
@@ -31,29 +37,45 @@ actor ChannelPipeline {
         ingested.append(contentsOf: teams.items)
         if let note = teams.note { notes.append(note) }
 
-        let merged = dedupe(ingested + store.items())
-        var matched: [ChannelItem] = []
+        // Only items not seen before are matched in full and stored.
+        let known = Set(stored.map(\.id))
         let grokKey = ChannelSecrets.token(ChannelSecrets.grok)
-
-        for var item in merged {
+        for var item in dedupe(ingested) where !known.contains(item.id) {
             let deterministic = ProjectMatcher.deterministic(item, projects: projects, store: store)
-            if let grokKey, shouldAskGrok(deterministic: deterministic) {
-                if let grok = await GrokClassifier.classify(item: item, projects: projects, key: grokKey),
-                   grok.confidence >= 0.75,
-                   !grok.projectIds.isEmpty {
-                    item.projectIds = grok.projectIds
-                } else {
-                    item.projectIds = deterministic
-                }
-            } else {
-                item.projectIds = deterministic
+            item.projectIds = deterministic
+            if let grokKey, shouldAskGrok(deterministic: deterministic),
+               let grok = await GrokClassifier.classify(item: item, projects: projects, key: grokKey),
+               grok.confidence >= 0.75,
+               !grok.projectIds.isEmpty {
+                item.projectIds = grok.projectIds
             }
             store.upsert(item)
-            matched.append(item)
+        }
+        // Saved only now, so an interrupted run reads the same mail again.
+        if let row = mail.row { store.setCursor("mail.row", to: Double(row)) }
+        if let scan = mail.scan { store.setCursor("mail.scan", to: scan.timeIntervalSince1970) }
+
+        // A repo added later, or pull requests loaded since, can place an item
+        // that has no project. This stays local and never calls Grok.
+        let projectIds = Set(projects.map(\.id))
+        for var item in store.items() where projectIds.isDisjoint(with: item.projectIds) {
+            let found = ProjectMatcher.deterministic(item, projects: projects, store: store)
+            guard !found.isEmpty, found != item.projectIds else { continue }
+            item.projectIds = found
+            store.upsert(item)
         }
 
         lastNotes = notes
-        return matched.sorted { $0.receivedAt > $1.receivedAt }
+        return store.items()
+    }
+
+    private func newestSlackDates(in items: [ChannelItem]) -> [String: Date] {
+        var newest: [String: Date] = [:]
+        for item in items where item.source == .slack {
+            let key = "\(item.accountId)/\(item.conversationId)"
+            newest[key] = max(newest[key] ?? .distantPast, item.receivedAt)
+        }
+        return newest
     }
 
     func assign(_ item: ChannelItem, to projectIds: [String], alwaysMap: Bool) {

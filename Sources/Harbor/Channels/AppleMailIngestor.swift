@@ -21,12 +21,21 @@ enum AppleMailIngestor {
         }
     }
 
-    static func ingest() -> [ChannelItem] {
-        guard access().readable else { return [] }
-        if let indexed = ingestEnvelopeIndex(), !indexed.isEmpty {
+    struct Batch {
+        var items: [ChannelItem] = []
+        /// Highest index row read, to pass back as `afterRow`.
+        var row: Int64?
+        /// When the files were walked, to pass back as `modifiedSince`.
+        var scan: Date?
+    }
+
+    static func ingest(afterRow: Int64?, modifiedSince: Date?) -> Batch {
+        guard access().readable else { return Batch() }
+        if let indexed = ingestEnvelopeIndex(afterRow: afterRow) {
             return indexed
         }
-        return ingestEmlxWalk()
+        let started = Date()
+        return Batch(items: ingestEmlxWalk(modifiedSince: modifiedSince), scan: started)
     }
 
     private static func mailRoot() -> URL {
@@ -50,7 +59,7 @@ enum AppleMailIngestor {
         return nil
     }
 
-    private static func ingestEnvelopeIndex() -> [ChannelItem]? {
+    private static func ingestEnvelopeIndex(afterRow: Int64?) -> Batch? {
         guard let url = envelopeIndexURL() else { return nil }
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
@@ -60,12 +69,17 @@ enum AppleMailIngestor {
         }
         defer { sqlite3_close(db) }
 
+        // An index with no messages is not in use; read the files instead.
+        guard let top = maxRow(db) else { return nil }
+        // Mail numbers rows upwards. A lower top means the index was rebuilt.
+        let after = afterRow.map { $0 <= top ? $0 : 0 } ?? 0
+
         let sql = """
         SELECT m.ROWID, m.date_received, m.subject, a.address, a.comment, mb.url
         FROM messages m
         LEFT JOIN addresses a ON m.sender = a.ROWID
         LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
-        WHERE m.date_received >= ?
+        WHERE m.date_received >= ? AND m.ROWID > ?
         ORDER BY m.date_received DESC
         LIMIT 800
         """
@@ -73,9 +87,18 @@ enum AppleMailIngestor {
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_double(stmt, 1, ChannelText.backfillStart.timeIntervalSince1970)
+        sqlite3_bind_int64(stmt, 2, after)
 
-        let bodies = emlxIndex()
+        var wanted = Set<Int64>()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            wanted.insert(sqlite3_column_int64(stmt, 0))
+        }
+        sqlite3_reset(stmt)
+        guard !wanted.isEmpty else { return Batch(row: top) }
+
+        let bodies = emlxIndex(for: wanted)
         var items: [ChannelItem] = []
+        var readTo = top
         while sqlite3_step(stmt) == SQLITE_ROW {
             let rowid = sqlite3_column_int64(stmt, 0)
             let received = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1))
@@ -85,6 +108,12 @@ enum AppleMailIngestor {
             let mailbox = column(stmt, 5)
             let author = comment.isEmpty ? address : "\(comment) <\(address)>"
             let parsed = bodies[rowid].flatMap(parseEmlx)
+            // Mail can index a message before saving its file. Give a recent
+            // one another chance rather than storing it without a body.
+            if parsed == nil, received > Date().addingTimeInterval(-24 * 60 * 60) {
+                readTo = min(readTo, rowid - 1)
+                continue
+            }
             let body = parsed?.body ?? ""
             let resolvedId = parsed?.messageId ?? "envelope-\(rowid)"
             let reply = parsed?.inReplyTo ?? ""
@@ -113,7 +142,15 @@ enum AppleMailIngestor {
                 )
             )
         }
-        return items
+        return Batch(items: items, row: readTo)
+    }
+
+    private static func maxRow(_ db: OpaquePointer) -> Int64? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT MAX(ROWID) FROM messages", -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW, sqlite3_column_type(stmt, 0) != SQLITE_NULL else { return nil }
+        return sqlite3_column_int64(stmt, 0)
     }
 
     private static func column(_ stmt: OpaquePointer, _ index: Int32) -> String {
@@ -121,7 +158,7 @@ enum AppleMailIngestor {
         return String(cString: c)
     }
 
-    private static func emlxIndex() -> [Int64: URL] {
+    private static func emlxIndex(for wanted: Set<Int64>) -> [Int64: URL] {
         let root = mailRoot()
         guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
             return [:]
@@ -131,14 +168,15 @@ enum AppleMailIngestor {
             let name = url.lastPathComponent
             guard name.hasSuffix(".emlx") else { continue }
             let stem = name.replacingOccurrences(of: ".partial.emlx", with: "").replacingOccurrences(of: ".emlx", with: "")
-            if let rowid = Int64(stem) {
+            if let rowid = Int64(stem), wanted.contains(rowid) {
                 map[rowid] = url
+                if map.count == wanted.count { break }
             }
         }
         return map
     }
 
-    private static func ingestEmlxWalk() -> [ChannelItem] {
+    private static func ingestEmlxWalk(modifiedSince: Date?) -> [ChannelItem] {
         let root = mailRoot()
         guard let enumerator = FileManager.default.enumerator(
             at: root,
@@ -151,7 +189,7 @@ enum AppleMailIngestor {
         for case let url as URL in enumerator {
             guard url.pathExtension == "emlx" else { continue }
             let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            guard date >= ChannelText.backfillStart else { continue }
+            guard date >= max(ChannelText.backfillStart, modifiedSince ?? .distantPast) else { continue }
             guard let parsed = parseEmlx(url) else { continue }
             if seen.contains(parsed.messageId) { continue }
             seen.insert(parsed.messageId)

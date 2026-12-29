@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Each refresh imports and matches only new messages. Slack threads are checked for replies for 30 days, and a manual assignment is no longer overwritten by the next refresh.
 - A click anywhere on a note row selects it, including the space between the title and the preview.
 - Typing in a long note or one with images stays responsive: the note is processed after a pause rather than on every keystroke.
 - AI sessions without a stored title are named after their first request, and each row shows when it was last active.

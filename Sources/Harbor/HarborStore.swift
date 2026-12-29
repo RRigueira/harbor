@@ -175,6 +175,7 @@ final class HarborStore: @unchecked Sendable {
             sqlite3_busy_timeout(db, 5000)
             exec("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, done_at REAL, source_item_id TEXT)")
             exec("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, source TEXT NOT NULL, account_id TEXT NOT NULL, conversation_id TEXT NOT NULL, received_at REAL NOT NULL, author TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, permalink TEXT, project_ids TEXT NOT NULL)")
+            exec("CREATE TABLE IF NOT EXISTS cursors (key TEXT PRIMARY KEY, value REAL NOT NULL)")
             exec("CREATE TABLE IF NOT EXISTS maps (key TEXT PRIMARY KEY, project_id TEXT NOT NULL)")
             exec("CREATE TABLE IF NOT EXISTS user_projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL)")
             exec("CREATE TABLE IF NOT EXISTS user_project_repos (project_id TEXT NOT NULL, repo_id TEXT NOT NULL, checkout_path TEXT NOT NULL, PRIMARY KEY (project_id, repo_id))")
@@ -268,6 +269,21 @@ final class HarborStore: @unchecked Sendable {
                     item.projectIds.joined(separator: ","),
                 ]
             )
+        }
+    }
+
+    /// Where an import stopped last time.
+    func cursor(_ key: String) -> Double? {
+        queue.sync {
+            query("SELECT value FROM cursors WHERE key = ?", bind: [key]) { stmt in
+                sqlite3_column_double(stmt, 0)
+            }.first
+        }
+    }
+
+    func setCursor(_ key: String, to value: Double) {
+        queue.sync {
+            _ = exec("INSERT OR REPLACE INTO cursors (key, value) VALUES (?, ?)", bind: [key, value])
         }
     }
 
