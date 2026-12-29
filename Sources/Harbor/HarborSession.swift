@@ -39,6 +39,8 @@ final class HarborSession {
     var noteTitleDraft = ""
     var noteBodyDraft = ""
     var noteBodyRTF = Data()
+    /// Set by the note editor. Copies unsaved typing into the drafts.
+    @ObservationIgnored var flushNoteEditor: ((_ noteId: String?, _ epoch: Int) -> Void)?
     var noteEditorEpoch = 0
     var noteTitleFocus = 0
     var projectSecrets: [ProjectSecret] = []
@@ -941,6 +943,7 @@ final class HarborSession {
     func saveSelectedNote() {
         noteSaveTask?.cancel()
         noteSaveTask = nil
+        flushNoteEditor?(selectedNoteId, noteEditorEpoch)
         guard let id = selectedNoteId,
               var note = projectNotes.first(where: { $0.id == id })
         else { return }

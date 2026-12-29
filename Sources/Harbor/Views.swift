@@ -521,7 +521,9 @@ struct ProjectCanvas: View {
                     controller: noteEditorController,
                     rtf: $session.noteBodyRTF,
                     plain: $session.noteBodyDraft,
-                    onChange: { session.scheduleNoteSave() }
+                    onChange: { session.scheduleNoteSave() },
+                    attachFlush: { session.flushNoteEditor = $0 },
+                    onClose: { session.saveSelectedNote() }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {

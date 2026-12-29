@@ -23,6 +23,14 @@ struct NoteRichTextEditor: NSViewRepresentable {
     @Binding var rtf: Data
     @Binding var plain: String
     var onChange: () -> Void
+    /// Hands the owner a way to pull the edited text out. Serialising a note
+    /// costs too much to do on every keystroke, so it waits for a save.
+    var attachFlush: (@escaping (_ noteId: String?, _ epoch: Int) -> Void) -> Void
+    var onClose: () -> Void
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.parent.onClose()
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -78,8 +86,13 @@ struct NoteRichTextEditor: NSViewRepresentable {
         scroll.documentView = textView
 
         context.coordinator.load(textView, noteId: noteId, epoch: epoch, rtf: rtf, plain: plain)
+        storage.delegate = context.coordinator
         controller.textView = textView
         controller.coordinator = context.coordinator
+        attachFlush { [weak coordinator = context.coordinator, weak textView] noteId, epoch in
+            guard let coordinator, let textView else { return }
+            coordinator.flush(textView, noteId: noteId, epoch: epoch)
+        }
         return scroll
     }
 
@@ -98,12 +111,15 @@ struct NoteRichTextEditor: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
         var parent: NoteRichTextEditor
         var loadedNoteId: String?
         var loadedEpoch = -1
         var lastNonEmptySelection = NSRange(location: NSNotFound, length: 0)
         private var publishing = false
+        private var unpublished = false
+        /// Characters changed since links were last detected.
+        private var editedRange: NSRange?
 
         init(_ parent: NoteRichTextEditor) {
             self.parent = parent
@@ -129,13 +145,28 @@ struct NoteRichTextEditor: NSViewRepresentable {
             textView.typingAttributes = NoteFormatting.bodyAttributes
             lastNonEmptySelection = NSRange(location: NSNotFound, length: 0)
             publishing = false
+            unpublished = false
+            editedRange = nil
+        }
+
+        func textStorage(
+            _ textStorage: NSTextStorage,
+            didProcessEditing editedMask: NSTextStorageEditActions,
+            range: NSRange,
+            changeInLength delta: Int
+        ) {
+            guard editedMask.contains(.editedCharacters) else { return }
+            editedRange = editedRange.map { NSUnionRange($0, range) } ?? range
         }
 
         func textDidChange(_ notification: Notification) {
             guard !publishing, let textView = notification.object as? NSTextView else { return }
-            publishing = true
-            NoteFormatting.linkify(textView)
-            publishing = false
+            if let edited = editedRange {
+                publishing = true
+                NoteFormatting.linkify(textView, around: edited)
+                publishing = false
+                editedRange = nil
+            }
             publish(textView)
         }
 
@@ -171,12 +202,21 @@ struct NoteRichTextEditor: NSViewRepresentable {
             textView.setSelectedRange(lastNonEmptySelection)
         }
 
+        /// Marks the note as changed. The text is read later, by `flush`.
         func publish(_ textView: NSTextView) {
+            unpublished = true
+            parent.onChange()
+        }
+
+        func flush(_ textView: NSTextView, noteId: String?, epoch: Int) {
+            // A different id or epoch means the owner has moved on and its
+            // drafts are newer than what is on screen.
+            guard unpublished, noteId == loadedNoteId, epoch == loadedEpoch else { return }
+            unpublished = false
             publishing = true
             parent.plain = textView.string
             let range = NSRange(location: 0, length: (textView.string as NSString).length)
             parent.rtf = textView.rtfd(from: range) ?? textView.rtf(from: range) ?? Data()
-            parent.onChange()
             publishing = false
         }
     }
@@ -540,12 +580,17 @@ enum NoteFormatting {
         return true
     }
 
-    static func linkify(_ textView: NSTextView) {
+    static func linkify(_ textView: NSTextView, around edited: NSRange? = nil) {
         guard let storage = textView.textStorage, storage.length > 0 else { return }
         let text = storage.string
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return }
-        let full = NSRange(location: 0, length: (text as NSString).length)
-        detector.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
+        let ns = text as NSString
+        var scope = NSRange(location: 0, length: ns.length)
+        if let edited {
+            let start = min(edited.location, ns.length)
+            scope = ns.paragraphRange(for: NSRange(location: start, length: min(edited.length, ns.length - start)))
+        }
+        detector.enumerateMatches(in: text, options: [], range: scope) { match, _, _ in
             guard let match, let url = match.url else { return }
             if storage.attribute(.link, at: match.range.location, effectiveRange: nil) != nil { return }
             setLink(url, range: match.range, in: textView)
