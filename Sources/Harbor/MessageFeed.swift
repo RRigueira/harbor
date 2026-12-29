@@ -58,7 +58,7 @@ struct MessageFeed: View {
             return "No mail here yet. Harbor reads Mail with Full Disk Access, or Gmail once connected."
         }
         if session.selectedProject == nil {
-            return "Nothing yet. Link a Slack channel under Files to see its messages here."
+            return "Nothing yet. Link a Slack channel under Settings to see its messages here."
         }
         return "Nothing matched this repo yet."
     }

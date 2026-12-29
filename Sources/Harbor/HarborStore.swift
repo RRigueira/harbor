@@ -377,6 +377,12 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
+    func renameProject(id: String, name: String) {
+        queue.sync {
+            exec("UPDATE user_projects SET name = ? WHERE id = ?", bind: [name, id])
+        }
+    }
+
     func deleteProject(id: String) {
         queue.sync {
             exec("DELETE FROM user_project_repos WHERE project_id = ?", bind: [id])

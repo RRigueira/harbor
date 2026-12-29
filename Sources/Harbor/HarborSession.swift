@@ -412,6 +412,13 @@ final class HarborSession {
         beginAddRepo(projectId: id)
     }
 
+    func renameProject(id: String, to newName: String) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        store.renameProject(id: id, name: name)
+        userProjects = store.userProjects()
+    }
+
     func beginAddRepo(projectId: String) {
         addRepoProjectId = projectId
         let panel = NSOpenPanel()

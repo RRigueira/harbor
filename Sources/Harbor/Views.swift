@@ -364,7 +364,8 @@ struct MainHeader: View {
 
             if showsTabs {
                 HStack(spacing: 6) {
-                    ForEach(WorkspaceTab.allCases) { tab in
+                    // Settings belong to a project, not to one of its repos.
+                    ForEach(WorkspaceTab.allCases.filter { $0 != .settings || session.showingProjectOverview }) { tab in
                         ChannelTab(title: tab.label, selected: session.workspaceTab == tab) {
                             session.selectTab(tab)
                         }
@@ -468,6 +469,10 @@ struct ProjectCanvas: View {
             gitTab
         case .ai:
             aiTab
+        case .settings:
+            if let userProject = session.selectedUserProject {
+                ProjectSettings(session: session, project: userProject)
+            }
         }
     }
 
@@ -482,7 +487,6 @@ struct ProjectCanvas: View {
 
     @ViewBuilder
     private var filesTab: some View {
-        slackChannelsList.sectionCard()
         assetsList.sectionCard()
     }
 
@@ -800,55 +804,6 @@ struct ProjectCanvas: View {
             }
         }
             .sectionCard()
-        }
-    }
-
-    private var slackChannelsList: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Slack channels", note: session.projectSlackChannels.isEmpty ? "None" : "\(session.projectSlackChannels.count)")
-            if session.projectSlackChannels.isEmpty {
-                emptyNote("No Slack channels linked yet.")
-            }
-            ForEach(session.projectSlackChannels) { channel in
-                HStack(spacing: 10) {
-                    Text("#\(channel.channelName.trimmingCharacters(in: CharacterSet(charactersIn: "#")))")
-                        .font(.relayUI(13, weight: .medium))
-                        .foregroundStyle(Palette.ink)
-                    Text(channel.workspaceName)
-                        .font(.relayUI(12))
-                        .foregroundStyle(Palette.mute)
-                    Spacer()
-                    Button("Unlink") { session.unlinkSlackChannel(channel) }
-                        .buttonStyle(ListAction())
-                        .accessibilityLabel("Unlink \(channel.channelName)")
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-            }
-            HStack {
-                Button("Load channels") { session.loadSlackChannelsForLinking() }
-                    .buttonStyle(ListAction())
-                    .disabled(session.isSlackBusy)
-                if !session.availableSlackChannels.isEmpty {
-                    Picker("Channel", selection: $session.selectedSlackChannelId) {
-                        ForEach(session.availableSlackChannels) { channel in
-                            Text("\(channel.workspaceName) \(channel.channelName)").tag(channel.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 280)
-                    Button("Link channel") { session.linkSelectedSlackChannel() }
-                        .buttonStyle(ListAction())
-                        .disabled(session.isSlackBusy)
-                }
-                Button("Import files and links") { session.importLinkedSlackAssets() }
-                    .buttonStyle(ListAction(accent: true))
-                    .disabled(session.isSlackBusy || session.projectSlackChannels.isEmpty)
-            }
-            .padding(.horizontal, 8)
-            if !session.slackLinkNote.isEmpty {
-                emptyNote(session.slackLinkNote)
-            }
         }
     }
 

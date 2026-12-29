@@ -137,6 +137,7 @@ enum WorkspaceTab: String, CaseIterable, Identifiable {
     case files
     case git
     case ai
+    case settings
 
     var id: String { rawValue }
 
@@ -149,6 +150,7 @@ enum WorkspaceTab: String, CaseIterable, Identifiable {
         case .files: "Files"
         case .git: "Git"
         case .ai: "AI"
+        case .settings: "Settings"
         }
     }
 }

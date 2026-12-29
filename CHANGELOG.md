@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Each project has a Settings tab for its name, repositories, Slack channels and Jira or Trello links. Linking moved there from Files and Tasks.
 - Connect buttons show a spinner while the connection is being tried.
 - A project's Tasks tab shows the open Jira tickets and Trello cards of the projects and boards you link, read-only.
 - Messages in linked Slack channels are read from the Slack desktop app's cache, so a workspace needs no token to show them.
