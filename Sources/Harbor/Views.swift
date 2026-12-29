@@ -478,6 +478,8 @@ struct ProjectCanvas: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
                                 .background(rowFill(session.selectedNoteId == note.id))
+                                // An unselected row has no fill, so clicks in its gaps would miss.
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
