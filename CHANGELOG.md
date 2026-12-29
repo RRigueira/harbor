@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A new app icon.
 - Mail text is decoded, every repo can be assigned from Unmatched, pull requests with the same number no longer collide, and damaged Slack cache data is skipped instead of crashing.
 - Popups and Unmatched follow the new look.
 - New look: a coloured sidebar, a colour for each project, a large project header, pill tabs and cards on the overview.

@@ -20,6 +20,7 @@ let package = Package(
             exclude: [
                 "Info.plist",
                 "Matcher.swift",
+                "Resources",
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
