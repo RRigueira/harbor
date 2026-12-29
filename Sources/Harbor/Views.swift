@@ -450,7 +450,14 @@ struct ProjectCanvas: View {
         case .overview:
             overviewTab
         case .tasks:
-            tasksTab
+            if session.selectedProject == nil, session.selectedUserProject != nil {
+                HStack(alignment: .top, spacing: 12) {
+                    tasksTab
+                    WorkList(session: session)
+                }
+            } else {
+                tasksTab
+            }
         case .notes:
             notesTab
         case .secrets:

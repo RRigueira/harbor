@@ -190,6 +190,7 @@ final class HarborStore: @unchecked Sendable {
             exec("CREATE TABLE IF NOT EXISTS user_project_slack_channels (project_id TEXT NOT NULL, team_id TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT NOT NULL, workspace_name TEXT NOT NULL, PRIMARY KEY (project_id, team_id, channel_id))")
             exec("CREATE TABLE IF NOT EXISTS user_project_notes (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL, body_rtf BLOB)")
             exec("CREATE TABLE IF NOT EXISTS user_project_secrets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, file_name TEXT, created_at REAL NOT NULL)")
+            exec("CREATE TABLE IF NOT EXISTS user_project_work (project_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, account_id TEXT NOT NULL, site TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (project_id, id))")
             // Kept apart from items, so importing a message again cannot bring it back.
             exec("CREATE TABLE IF NOT EXISTS dismissed (id TEXT PRIMARY KEY)")
             exec("CREATE TABLE IF NOT EXISTS grok_pending (id TEXT PRIMARY KEY)")
@@ -381,6 +382,7 @@ final class HarborStore: @unchecked Sendable {
             exec("DELETE FROM user_project_repos WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_assets WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_slack_channels WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_project_work WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_notes WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_secrets WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_projects WHERE id = ?", bind: [id])
@@ -567,6 +569,38 @@ final class HarborStore: @unchecked Sendable {
                 "DELETE FROM user_project_slack_channels WHERE project_id = ? AND team_id = ? AND channel_id = ?",
                 bind: [projectId, teamId, channelId]
             )
+        }
+    }
+
+    func workSources(for projectId: String) -> [WorkSource] {
+        queue.sync {
+            query(
+                "SELECT kind, account_id, site, key, name FROM user_project_work WHERE project_id = ? ORDER BY kind ASC, name ASC",
+                bind: [projectId]
+            ) { stmt in
+                WorkSource(
+                    kind: WorkSource.Kind(rawValue: string(stmt, 0)) ?? .trello,
+                    accountId: string(stmt, 1),
+                    site: string(stmt, 2),
+                    key: string(stmt, 3),
+                    name: string(stmt, 4)
+                )
+            }
+        }
+    }
+
+    func linkWork(_ source: WorkSource, projectId: String) {
+        queue.sync {
+            exec(
+                "INSERT OR REPLACE INTO user_project_work (project_id, id, kind, account_id, site, key, name) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                bind: [projectId, source.id, source.kind.rawValue, source.accountId, source.site, source.key, source.name]
+            )
+        }
+    }
+
+    func unlinkWork(_ source: WorkSource, projectId: String) {
+        queue.sync {
+            exec("DELETE FROM user_project_work WHERE project_id = ? AND id = ?", bind: [projectId, source.id])
         }
     }
 

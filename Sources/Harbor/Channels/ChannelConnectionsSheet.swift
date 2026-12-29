@@ -128,8 +128,8 @@ struct ChannelConnectionsSheet: View {
                     }
                     .buttonStyle(StampButton(kind: .ghost))
                 } else {
-                    Button("Connect Gmail") {
-                        Task { await connectGmail() }
+                    ConnectButton("Connect Gmail") {
+                        await connectGmail()
                     }
                     .buttonStyle(StampButton(kind: .accent))
                     .disabled(busy)
@@ -183,8 +183,8 @@ struct ChannelConnectionsSheet: View {
                     )
                 }
                 .buttonStyle(StampButton(kind: .ghost))
-                Button(status.slack.connected ? "Add workspace" : "Connect Slack") {
-                    Task { await connectSlack() }
+                ConnectButton(status.slack.connected ? "Add workspace" : "Connect Slack") {
+                    await connectSlack()
                 }
                 .buttonStyle(StampButton(kind: .accent))
                 .disabled(busy)
@@ -263,8 +263,8 @@ struct ChannelConnectionsSheet: View {
                     }
                     .buttonStyle(StampButton(kind: .ghost))
                 } else {
-                    Button("Connect Teams") {
-                        Task { await connectTeams() }
+                    ConnectButton("Connect Teams") {
+                        await connectTeams()
                     }
                     .buttonStyle(StampButton(kind: .accent))
                     .disabled(busy)
@@ -307,8 +307,8 @@ struct ChannelConnectionsSheet: View {
                     }
                     .buttonStyle(StampButton(kind: .ghost))
                 } else {
-                    Button("Connect Grok") {
-                        Task { await connectGrok() }
+                    ConnectButton("Connect Grok") {
+                        await connectGrok()
                     }
                     .buttonStyle(StampButton(kind: .accent))
                     .disabled(busy)

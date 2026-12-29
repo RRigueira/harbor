@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Connect buttons show a spinner while the connection is being tried.
+- A project's Tasks tab shows the open Jira tickets and Trello cards of the projects and boards you link, read-only.
 - Messages in linked Slack channels are read from the Slack desktop app's cache, so a workspace needs no token to show them.
 - The Notes tab is now Info, with the project's Slack and Mail messages beside the notes. Linked Slack channels file their messages to the project.
 - A new app icon.

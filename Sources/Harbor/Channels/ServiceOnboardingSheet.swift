@@ -168,8 +168,8 @@ struct ServiceOnboardingSheet: View {
                     openPage("https://api.slack.com/apps", note: "Create the Harbor app, then copy the User OAuth Token.")
                 }
                 .buttonStyle(StampButton(kind: .ghost))
-                Button(slackConnected ? "Add workspace" : "Connect Slack") {
-                    Task { await connectSlack() }
+                ConnectButton(slackConnected ? "Add workspace" : "Connect Slack") {
+                    await connectSlack()
                 }
                 .buttonStyle(StampButton(kind: .accent))
                 .disabled(busy)
@@ -193,16 +193,16 @@ struct ServiceOnboardingSheet: View {
                     )
                 }
                 .buttonStyle(StampButton(kind: .ghost))
-                Button(jiraConnected ? "Add Cloud account" : "Connect Jira Cloud") {
-                    Task { await connectJiraCloud() }
+                ConnectButton(jiraConnected ? "Add Cloud account" : "Connect Jira Cloud") {
+                    await connectJiraCloud()
                 }
                 .buttonStyle(StampButton(kind: .accent))
                 .disabled(busy)
             }
             labeledField("Data Center host", text: $jiraHost)
             labeledSecureField("Personal access token", text: $jiraPAT)
-            Button(jiraConnected ? "Add Data Center instance" : "Connect Jira Data Center") {
-                Task { await connectJiraDataCenter() }
+            ConnectButton(jiraConnected ? "Add Data Center instance" : "Connect Jira Data Center") {
+                await connectJiraDataCenter()
             }
             .buttonStyle(StampButton(kind: .accent))
             .disabled(busy)
@@ -232,8 +232,8 @@ struct ServiceOnboardingSheet: View {
                     }
                 }
                 .buttonStyle(StampButton(kind: .ghost))
-                Button(trelloConnected ? "Add Trello account" : "Connect Trello") {
-                    Task { await connectTrello() }
+                ConnectButton(trelloConnected ? "Add Trello account" : "Connect Trello") {
+                    await connectTrello()
                 }
                 .buttonStyle(StampButton(kind: .accent))
                 .disabled(busy)

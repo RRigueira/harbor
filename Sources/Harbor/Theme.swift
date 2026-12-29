@@ -406,3 +406,34 @@ extension Color {
         })
     }
 }
+
+/// A button that shows progress while its connection is being tried.
+struct ConnectButton: View {
+    private let title: String
+    private let action: () async -> Void
+    @State private var isConnecting = false
+
+    init(_ title: String, action: @escaping () async -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button {
+            guard !isConnecting else { return }
+            isConnecting = true
+            Task {
+                await action()
+                isConnecting = false
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if isConnecting {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+                Text(isConnecting ? "Connecting…" : title)
+            }
+        }
+    }
+}

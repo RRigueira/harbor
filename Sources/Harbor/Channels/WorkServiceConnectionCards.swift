@@ -50,8 +50,8 @@ struct WorkServiceConnectionCards: View {
                             .foregroundStyle(Palette.mute)
                     }
                     labeledField("Add Cloud site URL", text: siteBinding(for: account.id))
-                    Button("Add site") {
-                        Task { await addJiraSite(account) }
+                    ConnectButton("Add site") {
+                        await addJiraSite(account)
                     }
                     .buttonStyle(StampButton(kind: .ghost))
                     .disabled(busy)
@@ -69,8 +69,8 @@ struct WorkServiceConnectionCards: View {
                     )
                 }
                 .buttonStyle(StampButton(kind: .ghost))
-                Button(jiraCloudAccounts.isEmpty ? "Connect Jira Cloud" : "Add Cloud account") {
-                    Task { await connectJiraCloud() }
+                ConnectButton(jiraCloudAccounts.isEmpty ? "Connect Jira Cloud" : "Add Cloud account") {
+                    await connectJiraCloud()
                 }
                 .buttonStyle(StampButton(kind: .accent))
                 .disabled(busy)
@@ -89,8 +89,8 @@ struct WorkServiceConnectionCards: View {
 
             labeledField("Data Center host", text: $jiraHost)
             labeledSecureField("Personal access token", text: $jiraPAT)
-            Button(jiraDataCenter.isEmpty ? "Connect Jira Data Center" : "Add Data Center instance") {
-                Task { await connectJiraDataCenter() }
+            ConnectButton(jiraDataCenter.isEmpty ? "Connect Jira Data Center" : "Add Data Center instance") {
+                await connectJiraDataCenter()
             }
             .buttonStyle(StampButton(kind: .accent))
             .disabled(busy)
@@ -148,8 +148,8 @@ struct WorkServiceConnectionCards: View {
                     }
                 }
                 .buttonStyle(StampButton(kind: .ghost))
-                Button(trelloAccounts.isEmpty ? "Connect Trello" : "Add Trello account") {
-                    Task { await connectTrello() }
+                ConnectButton(trelloAccounts.isEmpty ? "Connect Trello" : "Add Trello account") {
+                    await connectTrello()
                 }
                 .buttonStyle(StampButton(kind: .accent))
                 .disabled(busy)

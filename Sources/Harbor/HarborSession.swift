@@ -89,6 +89,14 @@ final class HarborSession {
     var selectedSlackChannelId = ""
     var slackLinkNote = ""
     var isSlackBusy = false
+    @ObservationIgnored private var workLoad: Task<Void, Never>?
+    @ObservationIgnored private var workProjectId: String?
+    var workSources: [WorkSource] = []
+    var workItems: [WorkItem] = []
+    var workChoices: [WorkSource] = []
+    var selectedWorkChoiceId = ""
+    var workNote = ""
+    var isWorkBusy = false
     var scanNote = "Scanning local checkouts…"
     var aiSessions: [AISession] = []
     var aiSkills: [AISkill] = []
@@ -312,6 +320,7 @@ final class HarborSession {
             return
         }
         guard let userProject = selectedUserProject else { return }
+        loadProjectWork()
         let overviewRepos = repos(in: userProject)
         Task.detached {
             await self.refreshRepos(overviewRepos)
@@ -358,6 +367,7 @@ final class HarborSession {
         loadProjectNotes()
         loadProjectSecrets()
         loadProjectSlackChannels()
+        loadProjectWork()
         loadProjectAI()
         refreshSelected()
     }
@@ -1191,6 +1201,62 @@ final class HarborSession {
         newSecretFileURL = nil
         revealedSecretId = nil
         secretNote = ""
+    }
+
+    /// Fetches the open tickets and cards of the selected project's linked sources.
+    func loadProjectWork() {
+        let projectId = selectedUserProjectId
+        let sources = projectId.map { store.workSources(for: $0) } ?? []
+        // Keep what is on screen while the same project reloads.
+        if sources != workSources || projectId != workProjectId {
+            workProjectId = projectId
+            workSources = sources
+            workItems = []
+            workNote = ""
+        }
+        workLoad?.cancel()
+        isWorkBusy = !sources.isEmpty
+        guard !sources.isEmpty else { return }
+        workLoad = Task {
+            var items: [WorkItem] = []
+            var notes: [String] = []
+            for source in sources {
+                let result = await WorkItems.fetch(source)
+                items += result.items
+                if let note = result.note { notes.append(note) }
+            }
+            guard !Task.isCancelled, selectedUserProjectId == projectId else { return }
+            workItems = items.sorted { $0.updated > $1.updated }
+            workNote = notes.joined(separator: " ")
+            isWorkBusy = false
+        }
+    }
+
+    func loadWorkChoices() {
+        workNote = "Loading projects and boards…"
+        Task {
+            let result = await WorkItems.choices()
+            workChoices = result.sources
+            selectedWorkChoiceId = result.sources.first?.id ?? ""
+            if !result.notes.isEmpty {
+                workNote = result.notes.joined(separator: " ")
+            } else {
+                workNote = result.sources.isEmpty ? "Connect Jira or Trello under Connections first." : ""
+            }
+        }
+    }
+
+    func linkSelectedWork() {
+        guard let projectId = selectedUserProjectId,
+              let source = workChoices.first(where: { $0.id == selectedWorkChoiceId }) else { return }
+        store.linkWork(source, projectId: projectId)
+        loadProjectWork()
+    }
+
+    func unlinkWork(_ source: WorkSource) {
+        guard let projectId = selectedUserProjectId else { return }
+        store.unlinkWork(source, projectId: projectId)
+        loadProjectWork()
     }
 
     private func loadProjectSlackChannels() {
