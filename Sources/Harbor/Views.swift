@@ -296,6 +296,7 @@ struct ProjectCanvas: View {
     @FocusState private var taskFieldFocused: Bool
     @FocusState private var noteTitleFocused: Bool
     @State private var noteEditorController = NoteEditorController()
+    @State private var showsAssetForm = false
 
     var body: some View {
         Group {
@@ -702,11 +703,16 @@ struct ProjectCanvas: View {
     private var assetsList: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("Files and links", note: session.projectAssets.isEmpty ? "None" : "\(session.projectAssets.count)")
-            composerField("Title", text: $session.newAssetTitle)
-            HStack(spacing: 8) {
-                composerField("URL or file path", text: $session.newAssetTarget, mono: true)
-                Button("Add") { session.addProjectAsset() }
-                    .buttonStyle(ListAction())
+            Button(showsAssetForm ? "Cancel" : "Add link or file") { showsAssetForm.toggle() }
+                .buttonStyle(ListAction())
+                .padding(.horizontal, 8)
+            if showsAssetForm {
+                composerField("Title", text: $session.newAssetTitle)
+                HStack(spacing: 8) {
+                    composerField("URL or file path", text: $session.newAssetTarget, mono: true)
+                    Button("Add") { session.addProjectAsset() }
+                        .buttonStyle(ListAction())
+                }
             }
             if session.projectAssets.isEmpty {
                 emptyNote("No related assets or links yet.")
@@ -721,15 +727,14 @@ struct ProjectCanvas: View {
                             .foregroundStyle(Palette.mute)
                             .frame(width: 16)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(asset.title)
+                            Text(asset.displayTitle)
                                 .font(.relayUI(13, weight: .medium))
                                 .foregroundStyle(Palette.ink)
-                            if let subtitle = assetSubtitle(asset) {
-                                Text(subtitle)
-                                    .font(.relayUI(11))
-                                    .foregroundStyle(Palette.mute)
-                                    .lineLimit(1)
-                            }
+                                .lineLimit(1)
+                            Text(asset.sourceLine)
+                                .font(.relayUI(11))
+                                .foregroundStyle(Palette.mute)
+                                .lineLimit(1)
                         }
                         Spacer()
                     }
@@ -748,13 +753,6 @@ struct ProjectCanvas: View {
         return scheme == "http" || scheme == "https" ? "LINK" : "FILE"
     }
 
-    private func assetSubtitle(_ asset: ProjectAsset) -> String? {
-        if let channelName = asset.channelName, !channelName.isEmpty {
-            return channelName.hasPrefix("#") ? channelName : "#\(channelName)"
-        }
-        return nil
-    }
-
     private var sessionsList: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("AI sessions", note: session.aiSessions.isEmpty ? "None" : "\(session.aiSessions.count)")
@@ -765,7 +763,7 @@ struct ProjectCanvas: View {
                 selectableRow(
                     mark: item.tool.label,
                     title: item.title,
-                    note: URL(fileURLWithPath: item.folder).lastPathComponent,
+                    note: sessionNote(URL(fileURLWithPath: item.folder).lastPathComponent, item.updatedAt),
                     selected: session.detailSelection == .session(item.id)
                 ) {
                     session.detailSelection = .session(item.id)
@@ -780,7 +778,7 @@ struct ProjectCanvas: View {
             if session.aiSkills.isEmpty {
                 emptyNote("No skills found.")
             }
-            ForEach(Array(session.aiSkills.prefix(16))) { skill in
+            SkillGroupList(entries: session.aiSkills, skill: { $0 }) { skill in
                 selectableRow(
                     mark: skill.tool.label,
                     title: skill.name,
@@ -803,7 +801,7 @@ struct ProjectCanvas: View {
                 selectableRow(
                     mark: item.session.tool.label,
                     title: item.session.title,
-                    note: item.repoTitle,
+                    note: sessionNote(item.repoTitle, item.session.updatedAt),
                     selected: session.detailSelection == .session(item.id)
                 ) {
                     session.detailSelection = .session(item.id)
@@ -818,7 +816,7 @@ struct ProjectCanvas: View {
             if session.projectAISkills.isEmpty {
                 emptyNote("No skills found.")
             }
-            ForEach(Array(session.projectAISkills.prefix(16))) { item in
+            SkillGroupList(entries: session.projectAISkills, skill: { $0.skill }) { item in
                 selectableRow(
                     mark: item.skill.tool.label,
                     title: item.skill.name,
@@ -829,6 +827,11 @@ struct ProjectCanvas: View {
                 }
             }
         }
+    }
+
+    private func sessionNote(_ place: String, _ date: Date?) -> String {
+        guard let date else { return place }
+        return "\(place) · \(date.formatted(.relative(presentation: .named)))"
     }
 
     private func repoFacts(_ project: TrackedProject) -> some View {
@@ -893,25 +896,39 @@ struct ProjectCanvas: View {
     }
 
     private func branchesList(_ project: TrackedProject) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Recent branches", note: "\(project.localBranches.count + project.originBranches.count)")
+        let local = Set(project.localBranches.map(\.name))
+        let remoteOnly = project.originBranches.filter { !local.contains($0.name) }
+        return VStack(alignment: .leading, spacing: 4) {
+            sectionHeader("Recent branches", note: "\(project.localBranches.count + remoteOnly.count)")
             emptyNote("Local")
-            ForEach(project.localBranches.prefix(8)) { branch in
-                Text(branch.name)
-                    .font(.relayMono(12))
-                    .foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-            }
-            emptyNote("Origin")
-            ForEach(project.originBranches.prefix(8)) { branch in
-                Text(branch.name)
-                    .font(.relayMono(12))
-                    .foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+            ForEach(project.localBranches.prefix(8)) { branchRow($0, in: project) }
+            if !remoteOnly.isEmpty {
+                emptyNote("Only on origin")
+                ForEach(remoteOnly.prefix(8)) { branchRow($0, in: project) }
             }
         }
+    }
+
+    private func branchRow(_ branch: BranchInfo, in project: TrackedProject) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(branch.name)
+                .font(.relayMono(12))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            if let pr = project.pullRequests.first(where: { $0.headRefName == branch.name }) {
+                Text("PR #\(pr.number)")
+                    .font(.relayUI(11, weight: .medium))
+                    .foregroundStyle(Palette.filament)
+            }
+            Spacer(minLength: 8)
+            if let date = branch.date {
+                Text(date.formatted(.relative(presentation: .named)))
+                    .font(.relayUI(11))
+                    .foregroundStyle(Palette.mute)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
     }
 
     private var messagesList: some View {
@@ -1038,7 +1055,7 @@ struct ProjectCanvas: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Palette.mute)
                             .frame(width: 16)
-                        Text(asset.title)
+                        Text(asset.displayTitle)
                             .font(.relayUI(13))
                             .foregroundStyle(Palette.ink)
                             .lineLimit(1)
@@ -1300,7 +1317,7 @@ struct DetailsPane: View {
         case .task(let id):
             session.tasks.first(where: { $0.id == id })?.title ?? "Details"
         case .asset(let id):
-            session.projectAssets.first(where: { $0.id == id })?.title ?? "Details"
+            session.projectAssets.first(where: { $0.id == id })?.displayTitle ?? "Details"
         case .pull(let repoId, let number):
             if let pull = session.repo(for: repoId)?.pullRequests.first(where: { $0.number == number }) {
                 "#\(pull.number)  \(pull.title)"

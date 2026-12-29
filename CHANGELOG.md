@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- AI sessions without a stored title are named after their first request, and each row shows when it was last active.
+- Skills are grouped by tool with a filter, and copies of the same skill are listed once.
+- Files and links show the site, channel and date, newest first, and vague link names are replaced. The add form opens from a button.
+- Branch lists show dates and open pull requests, drop the stray `origin` entry, and list on origin only what is not checked out locally.
 - Quitting Harbor no longer makes the next launch report that the last session ended unexpectedly.
 - The sidebar and the Unmatched list do less work on each redraw.
 - A note save now waits for a background import to finish instead of being dropped, and a failed save is logged and tried again on the next edit.

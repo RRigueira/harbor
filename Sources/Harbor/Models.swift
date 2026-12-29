@@ -271,6 +271,8 @@ struct AISession: Identifiable, Hashable, Sendable {
     var title: String
     var folder: String
     var updatedAt: Date?
+    /// Where to read a title from when the tool stored none.
+    var source: URL? = nil
 }
 
 struct AISkill: Identifiable, Hashable, Sendable {

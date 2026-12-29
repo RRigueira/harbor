@@ -322,7 +322,7 @@ final class HarborStore: @unchecked Sendable {
     func assets(for projectId: String) -> [ProjectAsset] {
         queue.sync {
             query(
-                "SELECT id, project_id, title, target, created_at, channel_name FROM user_project_assets WHERE project_id = ? ORDER BY created_at ASC",
+                "SELECT id, project_id, title, target, created_at, channel_name FROM user_project_assets WHERE project_id = ? ORDER BY created_at DESC",
                 bind: [projectId]
             ) { stmt in
                 ProjectAsset(

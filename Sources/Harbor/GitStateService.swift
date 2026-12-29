@@ -78,7 +78,8 @@ enum GitStateService {
 
     static func originBranches(in dir: URL, project: TrackedProject) -> [BranchInfo] {
         let tracked = branches(in: dir, ref: "refs/remotes/origin", kind: "origin")
-            .filter { $0.name != "HEAD" }
+            // origin/HEAD shortens to just "origin".
+            .filter { $0.name != "HEAD" && $0.name != "origin" }
         if !tracked.isEmpty { return Array(tracked.prefix(20)) }
         return lsRemote(project: project)
     }

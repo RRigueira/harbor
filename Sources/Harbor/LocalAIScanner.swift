@@ -13,6 +13,10 @@ enum LocalAIScanner {
         sessions.sort { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
         var seen = Set<String>()
         sessions = sessions.filter { seen.insert($0.id).inserted }
+        // Only the newest rows are listed, so only those are worth reading.
+        for index in sessions.indices.prefix(16) where SessionTitles.needsTitle(sessions[index].title) {
+            sessions[index].title = SessionTitles.title(for: sessions[index])
+        }
         return Result(sessions: sessions, skills: collectSkills(for: project, roots: roots))
     }
 
@@ -91,7 +95,7 @@ enum LocalAIScanner {
         }
 
         var seen = Set<String>()
-        return skills.filter { seen.insert($0.id).inserted }
+        return skills.filter { seen.insert("\($0.tool.rawValue)/\($0.scope)/\($0.name)").inserted }
             .sorted { lhs, rhs in
                 if lhs.scope != rhs.scope { return lhs.scope == "repo" }
                 if lhs.tool != rhs.tool { return lhs.tool.label < rhs.tool.label }
@@ -181,7 +185,7 @@ enum LocalAIScanner {
             let sessionId = (json["sessionId"] as? String) ?? dir.lastPathComponent
             let title = (json["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? sessionId
             let updated = dateFromMillis(int64(json["updatedAtMs"]))
-            return AISession(id: "grok-daemon-\(sessionId)", tool: .grok, title: title, folder: folder, updatedAt: updated)
+            return AISession(id: "grok-daemon-\(sessionId)", tool: .grok, title: title, folder: folder, updatedAt: updated, source: dir.appendingPathComponent("session.sqlite"))
         }
     }
 
@@ -210,7 +214,8 @@ enum LocalAIScanner {
                     tool: .claude,
                     title: file.deletingPathExtension().lastPathComponent,
                     folder: folder,
-                    updatedAt: updated
+                    updatedAt: updated,
+                    source: file
                 ))
             }
         }
@@ -277,7 +282,8 @@ enum LocalAIScanner {
                     tool: .factory,
                     title: file.deletingPathExtension().lastPathComponent,
                     folder: folder,
-                    updatedAt: updated
+                    updatedAt: updated,
+                    source: file
                 ))
             }
         }
@@ -295,7 +301,7 @@ enum LocalAIScanner {
             guard let items = try? FileManager.default.contentsOfDirectory(at: transcripts, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
             for item in items {
                 let updated = try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                sessions.append(AISession(id: "\(prefix)-\(item.lastPathComponent)", tool: tool, title: item.lastPathComponent, folder: folder, updatedAt: updated))
+                sessions.append(AISession(id: "\(prefix)-\(item.lastPathComponent)", tool: tool, title: item.lastPathComponent, folder: folder, updatedAt: updated, source: item))
             }
         }
         return sessions
