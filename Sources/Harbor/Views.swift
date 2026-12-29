@@ -943,10 +943,10 @@ struct ProjectCanvas: View {
             }
             ForEach(session.matchedItems.prefix(20)) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(item.source.rawValue.capitalized)  ·  \(item.author)")
+                    Text("\(item.source.rawValue.capitalized)  ·  \(item.displayAuthor)")
                         .font(.relayUI(11))
                         .foregroundStyle(Palette.mute)
-                    Text(item.title)
+                    Text(item.displayTitle)
                         .font(.relayUI(13))
                         .foregroundStyle(Palette.ink)
                     Button("Make task") { session.makeTask(from: item) }
@@ -1489,10 +1489,10 @@ struct DetailsPane: View {
 
     private func itemDetail(_ item: ChannelItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(item.source.rawValue.capitalized)  ·  \(item.author)")
+            Text("\(item.source.rawValue.capitalized)  ·  \(item.displayAuthor)")
                 .font(.relayUI(12))
                 .foregroundStyle(Palette.mute)
-            Text(item.bodyText)
+            Text(item.displayBody)
                 .font(.relayUI(13))
                 .foregroundStyle(Palette.ink)
             if let permalink = item.permalink, let url = URL(string: permalink) {
@@ -1547,14 +1547,14 @@ struct UnmatchedView: View {
                             session.detailSelection = .item(item.id)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title)
+                                Text(item.displayTitle)
                                     .font(.relayUI(13, weight: .medium))
                                     .foregroundStyle(Palette.ink)
                                     .lineLimit(1)
-                                Text("\(item.source.rawValue.capitalized)  ·  \(item.author)")
+                                Text("\(item.source.rawValue.capitalized)  ·  \(item.displayAuthor)")
                                     .font(.relayUI(11))
                                     .foregroundStyle(Palette.mute)
-                                Text(String(item.bodyText.prefix(160)))
+                                Text(String(item.displayBody.prefix(160)))
                                     .font(.relayUI(12))
                                     .foregroundStyle(Palette.mute)
                                     .lineLimit(2)
@@ -1567,11 +1567,19 @@ struct UnmatchedView: View {
                                 Button(project.repo) { session.assign(item, to: project.id) }
                                     .buttonStyle(ListAction())
                             }
+                            Spacer()
+                            Button("Dismiss") { session.dismiss(item) }
+                                .buttonStyle(ListAction())
                         }
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
                     .background(session.detailSelection == .item(item.id) ? Palette.filament.opacity(0.08) : Color.clear)
+                }
+                if session.dismissedCount > 0 {
+                    Button("Restore \(session.dismissedCount) dismissed") { session.restoreDismissed() }
+                        .buttonStyle(ListAction())
+                        .padding(.horizontal, 8)
                 }
             }
             .padding(.horizontal, 16)

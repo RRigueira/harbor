@@ -5,6 +5,7 @@ actor ChannelPipeline {
 
     private let store = HarborStore()
     private(set) var lastNotes: [String] = []
+    private var slackNames: [String: String] = [:]
 
     func cachedItems() -> [ChannelItem] {
         store.items()
@@ -55,6 +56,9 @@ actor ChannelPipeline {
         if let row = mail.row { store.setCursor("mail.row", to: Double(row)) }
         if let scan = mail.scan { store.setCursor("mail.scan", to: scan.timeIntervalSince1970) }
 
+        store.removeDuplicateSlackItems()
+        await nameSlackUsers()
+
         // A repo added later, or pull requests loaded since, can place an item
         // that has no project. This stays local and never calls Grok.
         let projectIds = Set(projects.map(\.id))
@@ -67,6 +71,39 @@ actor ChannelPipeline {
 
         lastNotes = notes
         return store.items()
+    }
+
+    /// Swaps stored Slack user ids for names. A failed lookup is retried next refresh.
+    private func nameSlackUsers() async {
+        let id = /[UW][A-Z0-9]{4,}/
+        let mention = /<@([UW][A-Z0-9]{4,})>/
+        for var item in store.items() where item.source == .slack {
+            var wanted = Set(item.bodyText.matches(of: mention).map { String($0.1) })
+            for field in [item.author, item.title] where field.wholeMatch(of: id) != nil {
+                wanted.insert(field)
+            }
+            var changed = false
+            for userId in wanted {
+                let key = "\(item.accountId)/\(userId)"
+                if slackNames[key] == nil {
+                    slackNames[key] = await SlackIngestor.userName(userId, teamId: item.accountId)
+                }
+                guard let name = slackNames[key] else { continue }
+                if item.author == userId { item.author = name }
+                if item.title == userId { item.title = name }
+                item.bodyText = item.bodyText.replacingOccurrences(of: "<@\(userId)>", with: "<@\(userId)|\(name)>")
+                changed = true
+            }
+            if changed { store.upsert(item) }
+        }
+    }
+
+    func dismiss(_ item: ChannelItem) {
+        store.dismiss(itemId: item.id)
+    }
+
+    func restoreDismissed() {
+        store.restoreDismissed()
     }
 
     private func newestSlackDates(in items: [ChannelItem]) -> [String: Date] {

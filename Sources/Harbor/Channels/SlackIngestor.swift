@@ -104,6 +104,18 @@ enum SlackIngestor {
         return items
     }
 
+    /// The person's name, or nil when Slack will not say.
+    static func userName(_ userId: String, teamId: String) async -> String? {
+        guard let token = ChannelSecrets.slackToken(teamId: teamId),
+              let json = try? await slack(path: "users.info?user=\(userId)", token: token),
+              let user = json["user"] as? [String: Any]
+        else { return nil }
+        let profile = user["profile"] as? [String: Any]
+        return [profile?["display_name"], profile?["real_name"], user["real_name"], user["name"]]
+            .compactMap { $0 as? String }
+            .first { !$0.isEmpty }
+    }
+
     static func rejection(for token: String) -> String? {
         if token.hasPrefix("xoxp-") || token.hasPrefix("xoxe.xoxp-") {
             return nil

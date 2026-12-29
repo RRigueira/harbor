@@ -307,6 +307,7 @@ struct ChannelItem: Identifiable, Hashable, Sendable {
     var bodyText: String
     var permalink: String?
     var projectIds: [String]
+    var dismissed = false
 }
 
 struct ProjectTask: Identifiable, Hashable, Sendable {

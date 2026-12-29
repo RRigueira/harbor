@@ -18,9 +18,13 @@ final class HarborSession {
     var addRepoProjectId: String?
     var newProjectName = ""
     var items: [ChannelItem] = [] {
-        didSet { unmatchedItems = items.filter { $0.projectIds.isEmpty } }
+        didSet {
+            unmatchedItems = items.filter { $0.projectIds.isEmpty && !$0.dismissed }
+            dismissedCount = items.filter { $0.projectIds.isEmpty && $0.dismissed }.count
+        }
     }
     private(set) var unmatchedItems: [ChannelItem] = []
+    private(set) var dismissedCount = 0
     private(set) var openTaskCounts: [String: Int] = [:]
     var tasks: [ProjectTask] = []
     var probes: [SSHProbe] = []
@@ -686,8 +690,8 @@ final class HarborSession {
         let task = ProjectTask(
             id: UUID().uuidString,
             projectId: projectId,
-            title: item.title,
-            notes: item.bodyText,
+            title: item.displayTitle,
+            notes: item.displayBody,
             status: .open,
             createdAt: Date(),
             doneAt: nil,
@@ -706,6 +710,21 @@ final class HarborSession {
 
     func openFolder() {
         Diagnostics.openFolder()
+    }
+
+    func dismiss(_ item: ChannelItem) {
+        Task {
+            await ChannelBridge.dismiss(item)
+            items = await ChannelBridge.cachedItems()
+            if detailSelection == .item(item.id) { detailSelection = nil }
+        }
+    }
+
+    func restoreDismissed() {
+        Task {
+            await ChannelBridge.restoreDismissed()
+            items = await ChannelBridge.cachedItems()
+        }
     }
 
     func loadMatchedChannelItems() async {

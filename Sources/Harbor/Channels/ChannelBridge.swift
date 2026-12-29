@@ -23,6 +23,15 @@ enum ChannelBridge {
         await ChannelPipeline.shared.assign(item, to: projectIds, alwaysMap: alwaysMap)
     }
 
+    /// Hide an item from Unmatched.
+    static func dismiss(_ item: ChannelItem) async {
+        await ChannelPipeline.shared.dismiss(item)
+    }
+
+    static func restoreDismissed() async {
+        await ChannelPipeline.shared.restoreDismissed()
+    }
+
     @MainActor
     static func connectionsSheet() -> ChannelConnectionsSheet {
         ChannelConnectionsSheet()

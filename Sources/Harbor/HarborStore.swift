@@ -183,6 +183,8 @@ final class HarborStore: @unchecked Sendable {
             exec("CREATE TABLE IF NOT EXISTS user_project_slack_channels (project_id TEXT NOT NULL, team_id TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT NOT NULL, workspace_name TEXT NOT NULL, PRIMARY KEY (project_id, team_id, channel_id))")
             exec("CREATE TABLE IF NOT EXISTS user_project_notes (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL, body_rtf BLOB)")
             exec("CREATE TABLE IF NOT EXISTS user_project_secrets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, file_name TEXT, created_at REAL NOT NULL)")
+            // Kept apart from items, so importing a message again cannot bring it back.
+            exec("CREATE TABLE IF NOT EXISTS dismissed (id TEXT PRIMARY KEY)")
             addAssetChannelColumnIfNeeded()
             addNoteRTFColumnIfNeeded()
         }
@@ -234,7 +236,7 @@ final class HarborStore: @unchecked Sendable {
 
     func items() -> [ChannelItem] {
         queue.sync {
-            query("SELECT id, source, account_id, conversation_id, received_at, author, title, body, permalink, project_ids FROM items ORDER BY received_at DESC", bind: []) { stmt in
+            query("SELECT id, source, account_id, conversation_id, received_at, author, title, body, permalink, project_ids, id IN (SELECT id FROM dismissed) FROM items ORDER BY received_at DESC", bind: []) { stmt in
                 let ids = string(stmt, 9).split(separator: ",").map(String.init).filter { !$0.isEmpty }
                 return ChannelItem(
                     id: string(stmt, 0),
@@ -246,9 +248,32 @@ final class HarborStore: @unchecked Sendable {
                     title: string(stmt, 6),
                     bodyText: string(stmt, 7),
                     permalink: optionalString(stmt, 8),
-                    projectIds: ids
+                    projectIds: ids,
+                    dismissed: sqlite3_column_int(stmt, 10) != 0
                 )
             }
+        }
+    }
+
+    func dismiss(itemId: String) {
+        queue.sync {
+            _ = exec("INSERT OR IGNORE INTO dismissed (id) VALUES (?)", bind: [itemId])
+        }
+    }
+
+    func restoreDismissed() {
+        queue.sync {
+            _ = exec("DELETE FROM dismissed")
+        }
+    }
+
+    /// An older import stored Slack ids without the workspace, so the same message
+    /// can be there twice. Keeps the longer id and any project it was given.
+    func removeDuplicateSlackItems() {
+        let twin = "SELECT 1 FROM items other WHERE other.source = 'slack' AND other.conversation_id = items.conversation_id AND other.received_at = items.received_at"
+        queue.sync {
+            _ = exec("UPDATE items SET project_ids = COALESCE((SELECT other.project_ids FROM items other WHERE other.source = 'slack' AND other.conversation_id = items.conversation_id AND other.received_at = items.received_at AND other.project_ids <> '' LIMIT 1), '') WHERE source = 'slack' AND project_ids = ''")
+            _ = exec("DELETE FROM items WHERE source = 'slack' AND EXISTS (\(twin) AND length(other.id) > length(items.id))")
         }
     }
 
