@@ -618,10 +618,13 @@ struct ProjectCanvas: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 12)
-            .frame(width: 240)
+            .frame(width: 200)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             noteEditor
+                .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            MessageFeed(session: session)
+                .frame(width: 290)
                 .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(12)
@@ -677,7 +680,8 @@ struct ProjectCanvas: View {
     }
 
     private var noteFormatBar: some View {
-        HStack(spacing: 6) {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
             formatButton("Bold", command: .bold)
             formatButton("Italic", command: .italic)
             formatButton("Underline", command: .underline)
@@ -688,7 +692,7 @@ struct ProjectCanvas: View {
             formatButton("Numbers", command: .numbered)
             formatButton("Check", command: .checklist)
             formatButton("Link", command: .link)
-            Spacer()
+          }
         }
     }
 
@@ -1078,29 +1082,6 @@ struct ProjectCanvas: View {
         .padding(.vertical, 2)
     }
 
-    private var messagesList: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Messages", note: session.matchedItems.isEmpty ? "None" : "\(session.matchedItems.count)")
-            if session.matchedItems.isEmpty {
-                emptyNote(ChannelHook.emptyState)
-            }
-            ForEach(session.matchedItems.prefix(20)) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(item.source.rawValue.capitalized)  ·  \(item.displayAuthor)")
-                        .font(.relayUI(11))
-                        .foregroundStyle(Palette.mute)
-                    Text(item.displayTitle)
-                        .font(.relayUI(13))
-                        .foregroundStyle(Palette.ink)
-                    Button("Make task") { session.makeTask(from: item) }
-                        .buttonStyle(ListAction())
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-            }
-        }
-    }
-
     @ViewBuilder
     private func projectOverview(_ userProject: UserProject) -> some View {
         let repos = session.repos(in: userProject)
@@ -1136,7 +1117,6 @@ struct ProjectCanvas: View {
             overviewFiles.sectionCard()
             overviewNotes.sectionCard()
             overviewSecrets.sectionCard()
-            messagesList
         }
     }
 

@@ -15,7 +15,11 @@ final class HarborSession {
     var shell = AppShell()
     var projects: [TrackedProject] = []
     var discoveredRepos: [TrackedProject] = []
-    var userProjects: [UserProject] = []
+    var userProjects: [UserProject] = [] {
+        didSet { reloadChannelLinks() }
+    }
+    /// Slack channel ids linked to each project.
+    private(set) var linkedChannels: [String: Set<String>] = [:]
     var selectedProjectId: String? {
         didSet {
             guard oldValue != selectedProjectId else { return }
@@ -43,8 +47,7 @@ final class HarborSession {
     var newProjectName = ""
     var items: [ChannelItem] = [] {
         didSet {
-            unmatchedItems = items.filter { $0.projectIds.isEmpty && !$0.dismissed }
-            dismissedCount = items.filter { $0.projectIds.isEmpty && $0.dismissed }.count
+            sortUnfiled()
         }
     }
     private(set) var unmatchedItems: [ChannelItem] = []
@@ -163,9 +166,35 @@ final class HarborSession {
         items.first(where: { $0.id == id })
     }
 
+    /// Messages of the open page, newest first. A project also gets what matched
+    /// any of its repos and what was said in its linked Slack channels.
     var matchedItems: [ChannelItem] {
-        guard let id = selectedProjectId else { return [] }
-        return items.filter { $0.projectIds.contains(id) }
+        var ids: Set<String> = []
+        var channels: Set<String> = []
+        if let id = selectedProjectId {
+            ids = [id]
+        } else if let project = selectedUserProject {
+            ids = Set(repos(in: project).map(\.id) + [project.id])
+            channels = linkedChannels[project.id] ?? []
+        }
+        return items
+            .filter { !ids.isDisjoint(with: $0.projectIds) || ($0.source == .slack && channels.contains($0.conversationId)) }
+            .sorted { $0.receivedAt > $1.receivedAt }
+    }
+
+    private func reloadChannelLinks() {
+        linkedChannels = Dictionary(uniqueKeysWithValues: userProjects.map {
+            ($0.id, Set(store.slackChannels(for: $0.id).map(\.channelId)))
+        })
+        sortUnfiled()
+    }
+
+    /// Unfiled means no project id and no linked channel.
+    private func sortUnfiled() {
+        let linked = linkedChannels.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        let unfiled = items.filter { $0.projectIds.isEmpty && !($0.source == .slack && linked.contains($0.conversationId)) }
+        unmatchedItems = unfiled.filter { !$0.dismissed }
+        dismissedCount = unfiled.filter(\.dismissed).count
     }
 
     func start() {
@@ -669,12 +698,14 @@ final class HarborSession {
             )
         )
         loadProjectSlackChannels()
+        reloadChannelLinks()
         slackLinkNote = "Linked \(choice.channelName) from \(choice.workspaceName)."
     }
 
     func unlinkSlackChannel(_ channel: ProjectSlackChannel) {
         store.unlinkSlackChannel(projectId: channel.projectId, teamId: channel.teamId, channelId: channel.channelId)
         loadProjectSlackChannels()
+        reloadChannelLinks()
         slackLinkNote = "Unlinked \(channel.channelName)."
     }
 
@@ -741,11 +772,12 @@ final class HarborSession {
     }
 
     func makeTask(from item: ChannelItem) {
-        guard let projectId = selectedProjectId ?? item.projectIds.first else { return }
+        let openProject = showingUnmatched ? nil : selectedProjectId ?? selectedUserProjectId
+        guard let projectId = openProject ?? item.projectIds.first else { return }
         let task = ProjectTask(
             id: UUID().uuidString,
             projectId: projectId,
-            title: item.displayTitle,
+            title: taskTitle(for: item),
             notes: item.displayBody,
             status: .open,
             createdAt: Date(),
@@ -754,6 +786,14 @@ final class HarborSession {
         )
         store.upsert(task)
         loadTasks()
+    }
+
+    /// A Slack title is only its channel, so the message's first line names the task.
+    private func taskTitle(for item: ChannelItem) -> String {
+        guard item.source == .slack,
+              let line = item.displayBody.split(whereSeparator: \.isNewline).first
+        else { return item.displayTitle }
+        return String(line.prefix(80))
     }
 
     func openGhLogin() {

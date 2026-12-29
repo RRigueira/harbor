@@ -144,7 +144,7 @@ enum WorkspaceTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "Overview"
         case .tasks: "Tasks"
-        case .notes: "Notes"
+        case .notes: "Info"
         case .secrets: "Secrets"
         case .files: "Files"
         case .git: "Git"
