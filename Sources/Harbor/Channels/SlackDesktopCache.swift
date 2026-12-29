@@ -198,11 +198,79 @@ enum SlackDesktopCache {
         return (assets, incomplete)
     }
 
+    /// Messages Slack has cached for the linked channels. Slack keeps more than one
+    /// snapshot, each with a different slice of history, so all of them are read
+    /// and the most recently written copy of a message wins.
+    static func messages(in channels: [ProjectSlackChannel]) -> [ChannelItem] {
+        guard !channels.isEmpty else { return [] }
+        let all = decodedSnapshots(refresh: true).all.sorted { $0.modified < $1.modified }
+        var found: [String: ChannelItem] = [:]
+        for snapshot in all {
+            guard let root = snapshot.root.object else { continue }
+            let members = root["members"]?.object ?? [:]
+            for channel in channels where channel.teamId == snapshot.workspace.id {
+                guard let bucket = root["messages"]?.object?[channel.channelId] else { continue }
+                for message in messageList(bucket) {
+                    guard let item = item(from: message, members: members, channel: channel),
+                          item.receivedAt >= ChannelText.backfillStart else { continue }
+                    found[item.id] = item
+                }
+            }
+        }
+        return Array(found.values)
+    }
+
+    /// Nil for join notices and other entries with nothing to read.
+    private static func item(
+        from message: SlackCacheValue,
+        members: [String: SlackCacheValue],
+        channel: ProjectSlackChannel
+    ) -> ChannelItem? {
+        let skipped: Set<String> = ["channel_join", "channel_leave", "group_join", "group_leave"]
+        if let subtype = message["subtype"]?.string, skipped.contains(subtype) { return nil }
+        guard let ts = message["ts"]?.string ?? message["ts"]?.double.map({ String(format: "%.6f", $0) }),
+              let seconds = Double(ts) else { return nil }
+        var text = message["text"]?.string ?? ""
+        if text.isEmpty {
+            text = (message["files"]?.array ?? [])
+                .compactMap { $0["title"]?.string ?? $0["name"]?.string }
+                .joined(separator: ", ")
+        }
+        guard !text.isEmpty else { return nil }
+        // Same markup the API returns, with the names filled in from the cache.
+        for match in text.matches(of: /<@([UW][A-Z0-9]{4,})>/).reversed() {
+            let userId = String(match.1)
+            guard let name = memberName(userId, members: members) else { continue }
+            text.replaceSubrange(match.range, with: "<@\(userId)|\(name)>")
+        }
+        let user = message["user"]?.string ?? message["username"]?.string ?? "slack"
+        return ChannelItem(
+            id: "slack::\(channel.teamId)::\(channel.channelId)::\(ts)",
+            source: .slack,
+            accountId: channel.teamId,
+            conversationId: channel.channelId,
+            receivedAt: Date(timeIntervalSince1970: seconds),
+            author: memberName(user, members: members) ?? user,
+            title: channel.channelName,
+            bodyText: text,
+            permalink: "https://app.slack.com/client/\(channel.teamId)/\(channel.channelId)/p\(ts.replacingOccurrences(of: ".", with: ""))",
+            projectIds: []
+        )
+    }
+
+    private static func memberName(_ userId: String, members: [String: SlackCacheValue]) -> String? {
+        let member = members[userId]
+        return [member?["profile"]?["display_name"], member?["profile"]?["real_name"], member?["real_name"], member?["name"]]
+            .compactMap { $0?.string }
+            .first { !$0.isEmpty }
+    }
+
     private struct DecodedSnapshot {
         var workspace: SlackDesktopWorkspace
         var root: SlackCacheValue
         var path: String
         var score: Int
+        var modified: Date
     }
 
     private static func decodedSnapshots(refresh: Bool = false) -> SnapshotState {
@@ -224,7 +292,8 @@ enum SlackDesktopCache {
                                 workspace: workspace,
                                 root: value,
                                 path: root.path,
-                                score: workspace.conversationCount * 1000 + workspace.cachedMessageConversations
+                                score: workspace.conversationCount * 1000 + workspace.cachedMessageConversations,
+                                modified: (try? blob.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
                             )
                         )
                     } catch {
@@ -245,12 +314,13 @@ enum SlackDesktopCache {
                 }
                 best[item.workspace.id] = item
             }
-            return SnapshotState(snapshots: Array(best.values), foundRoot: foundRoot, failure: failure)
+            return SnapshotState(snapshots: Array(best.values), all: decoded, foundRoot: foundRoot, failure: failure)
         }
     }
 
     private struct SnapshotState {
         var snapshots: [DecodedSnapshot]
+        var all: [DecodedSnapshot]
         var foundRoot: Bool
         var failure: String?
     }

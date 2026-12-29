@@ -699,6 +699,7 @@ final class HarborSession {
         )
         loadProjectSlackChannels()
         reloadChannelLinks()
+        startChannelImport()
         slackLinkNote = "Linked \(choice.channelName) from \(choice.workspaceName)."
     }
 

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Messages in linked Slack channels are read from the Slack desktop app's cache, so a workspace needs no token to show them.
 - The Notes tab is now Info, with the project's Slack and Mail messages beside the notes. Linked Slack channels file their messages to the project.
 - A new app icon.
 - Mail text is decoded, every repo can be assigned from Unmatched, pull requests with the same number no longer collide, and damaged Slack cache data is skipped instead of crashing.

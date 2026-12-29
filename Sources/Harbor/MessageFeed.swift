@@ -92,13 +92,16 @@ struct MessageFeed: View {
                 Text(item.receivedAt.formatted(.relative(presentation: .named)))
                     .font(.relayUI(11))
                     .foregroundStyle(Palette.mute)
+                    .lineLimit(1)
                 Spacer()
                 if let link = item.permalink, let url = URL(string: link) {
                     Button("Open") { NSWorkspace.shared.open(url) }
                         .buttonStyle(ListAction())
+                        .fixedSize()
                 }
                 Button("Make task") { session.makeTask(from: item) }
                     .buttonStyle(ListAction())
+                    .fixedSize()
             }
         }
         .padding(10)

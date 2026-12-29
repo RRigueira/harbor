@@ -36,6 +36,10 @@ actor ChannelPipeline {
         ingested.append(contentsOf: slack.items)
         if let note = slack.note { notes.append("Slack: \(note)") }
 
+        // Linked channels are also read from the Slack app's cache, which needs no token.
+        let linked = store.linkedSlackChannels()
+        ingested.append(contentsOf: SlackDesktopCache.messages(in: linked))
+
         let teams = await TeamsIngestor.ingest()
         ingested.append(contentsOf: teams.items)
         if let note = teams.note { notes.append(note) }
@@ -43,10 +47,13 @@ actor ChannelPipeline {
         // Only items not seen before are matched in full and stored.
         let known = Set(stored.map(\.id))
         let grokKey = ChannelSecrets.token(ChannelSecrets.grok)
+        // A linked channel already says which project it is for, so Grok is not asked.
+        let filed = Set(linked.map { "\($0.teamId)/\($0.channelId)" })
         for var item in dedupe(ingested) where !known.contains(item.id) {
             let deterministic = ProjectMatcher.deterministic(item, projects: projects, store: store)
             item.projectIds = deterministic
-            if let grokKey, shouldAskGrok(deterministic: deterministic) {
+            let isFiled = item.source == .slack && filed.contains("\(item.accountId)/\(item.conversationId)")
+            if let grokKey, !isFiled, shouldAskGrok(deterministic: deterministic) {
                 if let grok = await GrokClassifier.classify(item: item, projects: projects, key: grokKey) {
                     if grok.confidence >= 0.75, !grok.projectIds.isEmpty {
                         item.projectIds = grok.projectIds

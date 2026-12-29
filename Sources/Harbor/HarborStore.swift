@@ -535,6 +535,23 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
+    func linkedSlackChannels() -> [ProjectSlackChannel] {
+        queue.sync {
+            query(
+                "SELECT project_id, team_id, channel_id, channel_name, workspace_name FROM user_project_slack_channels",
+                bind: []
+            ) { stmt in
+                ProjectSlackChannel(
+                    projectId: string(stmt, 0),
+                    teamId: string(stmt, 1),
+                    channelId: string(stmt, 2),
+                    channelName: string(stmt, 3),
+                    workspaceName: string(stmt, 4)
+                )
+            }
+        }
+    }
+
     func linkSlackChannel(_ channel: ProjectSlackChannel) {
         queue.sync {
             exec(
