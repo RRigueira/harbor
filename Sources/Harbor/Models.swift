@@ -116,6 +116,182 @@ struct TrackedProject: Identifiable, Hashable, Sendable {
     var primaryPath: String? { checkouts.first?.path }
 
     var currentBranch: String? { checkouts.first?.branch }
+
+    var folderPath: String? {
+        guard let path = primaryPath else { return nil }
+        return URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL.path
+    }
+}
+
+struct UserProject: Identifiable, Hashable, Sendable {
+    var id: String
+    var name: String
+    var repoIds: [String]
+}
+
+enum WorkspaceTab: String, CaseIterable, Identifiable {
+    case overview
+    case tasks
+    case notes
+    case secrets
+    case files
+    case git
+    case ai
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .overview: "Overview"
+        case .tasks: "Tasks"
+        case .notes: "Notes"
+        case .secrets: "Secrets"
+        case .files: "Files"
+        case .git: "Git"
+        case .ai: "AI"
+        }
+    }
+}
+
+enum DetailSelection: Equatable {
+    case repo(String)
+    case task(String)
+    case asset(String)
+    case pull(repoId: String, number: Int)
+    case session(String)
+    case skill(String)
+    case item(String)
+}
+
+struct ProjectAsset: Identifiable, Hashable, Sendable {
+    var id: String
+    var projectId: String
+    var title: String
+    var target: String
+    var createdAt: Date
+    var channelName: String? = nil
+}
+
+enum ProjectSecretKind: String, Codable, Sendable {
+    case string
+    case file
+}
+
+struct ProjectSecret: Identifiable, Hashable, Sendable {
+    var id: String
+    var projectId: String
+    var name: String
+    var kind: ProjectSecretKind
+    var fileName: String?
+    var createdAt: Date
+}
+
+enum NoteFormatCommand: String, Sendable {
+    case bold
+    case italic
+    case underline
+    case title
+    case heading
+    case body
+    case bullet
+    case numbered
+    case checklist
+    case link
+}
+
+struct ProjectNote: Identifiable, Hashable, Sendable {
+    var id: String
+    var projectId: String
+    var title: String
+    var body: String
+    var bodyRTF: Data?
+    var createdAt: Date
+    var updatedAt: Date
+
+    var displayTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "New note" : trimmed
+    }
+
+    var preview: String {
+        let trimmed = body
+            .replacingOccurrences(of: "\u{FFFC}", with: "Image")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "No additional text" }
+        return trimmed.split(whereSeparator: \.isNewline).first.map(String.init) ?? trimmed
+    }
+}
+
+struct ProjectSlackChannel: Identifiable, Hashable, Sendable {
+    var projectId: String
+    var teamId: String
+    var channelId: String
+    var channelName: String
+    var workspaceName: String
+
+    var id: String { "\(teamId)::\(channelId)" }
+}
+
+struct SlackChannelChoice: Identifiable, Hashable, Sendable {
+    var teamId: String
+    var channelId: String
+    var channelName: String
+    var workspaceName: String
+
+    var id: String { "\(teamId)::\(channelId)" }
+}
+
+struct ProjectMembership: Hashable, Sendable {
+    var projectId: String
+    var repoId: String
+    var checkoutPath: String
+}
+
+enum AITool: String, CaseIterable, Sendable {
+    case cursor
+    case grok
+    case claude
+    case copilot
+    case factory
+
+    var label: String {
+        switch self {
+        case .cursor: "Cursor"
+        case .grok: "Grok"
+        case .claude: "Claude"
+        case .copilot: "Copilot"
+        case .factory: "Factory Droid"
+        }
+    }
+}
+
+struct AISession: Identifiable, Hashable, Sendable {
+    var id: String
+    var tool: AITool
+    var title: String
+    var folder: String
+    var updatedAt: Date?
+}
+
+struct AISkill: Identifiable, Hashable, Sendable {
+    var id: String
+    var tool: AITool
+    var name: String
+    var scope: String
+}
+
+struct LabeledAISession: Identifiable, Hashable, Sendable {
+    var id: String { "\(repoId)::\(session.id)" }
+    var repoId: String
+    var repoTitle: String
+    var session: AISession
+}
+
+struct LabeledAISkill: Identifiable, Hashable, Sendable {
+    var id: String { "\(repoId)::\(skill.id)" }
+    var repoId: String
+    var repoTitle: String
+    var skill: AISkill
 }
 
 struct ChannelItem: Identifiable, Hashable, Sendable {

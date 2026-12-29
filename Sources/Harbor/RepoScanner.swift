@@ -52,6 +52,18 @@ enum RepoScanner {
         }
     }
 
+    static func isGitCheckout(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        let git = url.appendingPathComponent(".git")
+        return FileManager.default.fileExists(atPath: git.path, isDirectory: &isDirectory)
+    }
+
+    static func inspectCheckout(at url: URL) -> DiscoveredCheckout? {
+        let standardized = url.standardizedFileURL
+        guard isGitCheckout(standardized) else { return nil }
+        return inspect(repoURL: standardized, gitURL: standardized.appendingPathComponent(".git"))
+    }
+
     static func inspect(repoURL: URL, gitURL: URL) -> DiscoveredCheckout? {
         let gitDir = resolveGitDir(gitURL)
         let configText = (try? String(contentsOf: gitDir.appendingPathComponent("config"), encoding: .utf8)) ?? ""

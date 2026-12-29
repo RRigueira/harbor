@@ -134,6 +134,65 @@ struct StampButton: ButtonStyle {
     }
 }
 
+struct ChannelTab: View {
+    var title: String
+    var selected: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.relayUI(14, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Palette.ink : Palette.mute)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(selected ? Palette.filament : Color.clear)
+                        .frame(height: 2)
+                }
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+}
+
+struct ListAction: ButtonStyle {
+    var accent: Bool = false
+    var expands: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.relayUI(13, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: expands ? .infinity : nil)
+            .foregroundStyle(accent ? Palette.filamentOn : Palette.ink)
+            .background(
+                (accent ? Palette.filament : Palette.inset).opacity(configuration.isPressed ? 0.82 : 1),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .focusable(false)
+            .focusEffectDisabled()
+    }
+}
+
+struct HeaderAction: View {
+    var title: String
+    var accent: Bool = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.relayUI(13, weight: accent ? .semibold : .regular))
+            .foregroundStyle(accent ? Palette.filament : Palette.mute)
+            .focusEffectDisabled()
+    }
+}
+
 struct AppearanceMenu: View {
     @Binding var appearance: AppearanceChoice
 
@@ -190,6 +249,42 @@ struct WorkspaceCard<Content: View>: View {
             RoundedRectangle(cornerRadius: Palette.workspaceRadius, style: .continuous)
                 .strokeBorder(Palette.line, lineWidth: 1)
         )
+    }
+}
+
+struct HelperText: View {
+    var text: String
+
+    var body: some View {
+        Text(Self.attributed(text))
+            .font(.relayUI(12))
+            .foregroundStyle(Palette.ink)
+            .tint(Palette.filament)
+    }
+
+    static func attributed(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        guard let regex = try? NSRegularExpression(pattern: #"https?://[^\s]+"#) else { return result }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        for match in matches {
+            var raw = ns.substring(with: match.range)
+            while let last = raw.last, ".,);:]".contains(last) {
+                raw.removeLast()
+            }
+            let encoded = raw
+                .replacingOccurrences(of: "{", with: "%7B")
+                .replacingOccurrences(of: "}", with: "%7D")
+            guard !raw.isEmpty,
+                  let url = URL(string: raw) ?? URL(string: encoded),
+                  let stringRange = Range(NSRange(location: match.range.location, length: (raw as NSString).length), in: text),
+                  let attributedRange = Range(stringRange, in: result)
+            else { continue }
+            result[attributedRange].link = url
+            result[attributedRange].underlineStyle = .single
+            result[attributedRange].foregroundColor = Palette.filament
+        }
+        return result
     }
 }
 

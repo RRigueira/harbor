@@ -84,4 +84,5 @@ final class AppShell {
     var showCrashPrompt = false
     var pendingCrashNote: String?
     var showConnections = false
+    var showServiceOnboarding = false
 }

@@ -1,9 +1,17 @@
 import Foundation
 
+struct SlackWorkspace: Codable, Hashable, Identifiable, Sendable {
+    var teamId: String
+    var name: String
+    var id: String { teamId }
+}
+
 /// Keychain accounts and non-secret connection settings. Tokens never go in UserDefaults.
 enum ChannelSecrets {
     static let grok = KeychainStore.grokAccount
     static let slack = KeychainStore.slackAccount
+    static let slackWorkspacesKey = "harbor.slack.workspaces"
+    static let legacySlackTeamId = "legacy"
     static let teamsAccess = KeychainStore.teamsAccount
     static let teamsRefresh = "com.ruirigueira.harbor.teams.refresh"
     static let gmailAccess = "com.ruirigueira.harbor.gmail"
@@ -55,5 +63,67 @@ enum ChannelSecrets {
 
     static func clear(_ account: String) {
         KeychainStore.delete(account: account)
+    }
+
+    static func slackAccount(teamId: String) -> String {
+        "\(slack).\(teamId)"
+    }
+
+    static func slackToken(teamId: String) -> String? {
+        if teamId == legacySlackTeamId { return token(slack) }
+        return token(slackAccount(teamId: teamId))
+    }
+
+    static func savedSlackWorkspaces() -> [SlackWorkspace] {
+        storedSlackWorkspaces()
+    }
+
+    static func slackWorkspaces() -> [SlackWorkspace] {
+        var list = storedSlackWorkspaces().filter { slackToken(teamId: $0.teamId) != nil }
+        if token(slack) != nil {
+            list.append(SlackWorkspace(teamId: legacySlackTeamId, name: "Saved workspace"))
+        }
+        return list
+    }
+
+    static func saveSlackWorkspace(teamId: String, name: String, token: String) {
+        save(token, account: slackAccount(teamId: teamId))
+        var list = storedSlackWorkspaces().filter { $0.teamId != teamId }
+        list.append(SlackWorkspace(teamId: teamId, name: name.isEmpty ? teamId : name))
+        persistSlackWorkspaces(list)
+    }
+
+    static func removeSlackWorkspace(teamId: String) {
+        if teamId == legacySlackTeamId {
+            clear(slack)
+            return
+        }
+        clear(slackAccount(teamId: teamId))
+        persistSlackWorkspaces(storedSlackWorkspaces().filter { $0.teamId != teamId })
+    }
+
+    static func migrateLegacySlackWorkspace() async {
+        guard let legacy = token(slack) else { return }
+        let result = await SlackIngestor.authenticate(token: legacy)
+        guard let auth = result.auth else { return }
+        saveSlackWorkspace(teamId: auth.teamId, name: auth.teamName, token: legacy)
+        clear(slack)
+    }
+
+    private static func storedSlackWorkspaces() -> [SlackWorkspace] {
+        guard let data = UserDefaults.standard.data(forKey: slackWorkspacesKey),
+              let decoded = try? JSONDecoder().decode([SlackWorkspace].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    private static func persistSlackWorkspaces(_ workspaces: [SlackWorkspace]) {
+        if workspaces.isEmpty {
+            UserDefaults.standard.removeObject(forKey: slackWorkspacesKey)
+            return
+        }
+        if let data = try? JSONEncoder().encode(workspaces) {
+            UserDefaults.standard.set(data, forKey: slackWorkspacesKey)
+        }
     }
 }

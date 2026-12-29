@@ -3,6 +3,22 @@
 ## [Unreleased]
 
 - First Harbor build: project list, worktrees, pull requests, branches, tasks, and connection screens.
+- Connections can store read-only Jira Cloud, Jira Data Center, Trello, and Miro credentials in Keychain.
+- Onboarding walks through Slack, Jira, Trello, and Miro and stays reachable from Connections.
+- Connections can scan the Slack desktop cache and list cached workspaces and named channels.
+- Slack import can copy files and links from the desktop cache when a user token cannot read the linked channel.
+- Connections can move the Harbor store to a folder you choose. The default stays ~/Library/Application Support/Harbor.
+- A project opens as one list at a time, under Overview, Tasks, Files, Git, and AI. The details pane stays closed until a repo, task, file, or pull request is selected.
+- Project tabs now read as compact lists: repos, tasks, Slack channels, files, pull requests, sessions, and skills.
+- New task opens the Tasks composer. A repo row opens that repo. Files stay available on a repo. Project Git lists pull requests, worktrees, and branches. Sessions, skills, and unmatched items open details. Tasks can be deleted. Unmatched is a compact inbox list.
+- The header uses Slack-style text tabs. Opening a project lands on Overview with repos, open tasks, recent files, and empty Notes and Secrets.
+- Canvas actions use compact Harbor-blue buttons. Overview lists pull requests. File rows use a link or document mark. The details pane is quieter.
+- Lists drop helper sentences and stamp columns. File rows show the channel, and the full address stays in details. The selected sidebar row uses Harbor blue.
+- A project has a Notes tab: a list of notes, a title and body editor, and autosave. Overview lists recent notes.
+- A project can keep named secrets. Strings stay in Keychain. Files are copied into the store folder. Values stay out of SQLite. You can reveal, copy, and delete them.
+- Notes use a rich-text editor. Bold, italic, underline, titles, headings, and lists show as you type. The list still shows a plain preview.
+- Notes can keep checklists and clickable links. Pasted URLs stay links.
+- Notes can keep pasted and dropped images. Image files are saved next to the store.
 
 ## [0.1.0] - 2026-12-22
 

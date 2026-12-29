@@ -1,46 +1,187 @@
 import Foundation
 import SQLite3
 
+enum HarborStoreError: LocalizedError {
+    case copyFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .copyFailed(let message):
+            return "Harbor could not copy the store. \(message)"
+        }
+    }
+}
+
+enum HarborStoreLocation {
+    static let defaultsKey = "harbor.store.directory"
+    static let didRelocate = Notification.Name("harbor.store.didRelocate")
+
+    static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Harbor", isDirectory: true)
+    }
+
+    static var directory: URL {
+        if let stored = UserDefaults.standard.string(forKey: defaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !stored.isEmpty {
+            return URL(fileURLWithPath: (stored as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return defaultDirectory
+    }
+
+    static var isDefault: Bool {
+        directory.standardizedFileURL.path == defaultDirectory.standardizedFileURL.path
+    }
+
+    static func displayPath(_ url: URL = directory) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = url.standardizedFileURL.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+}
+
 final class HarborStore: @unchecked Sendable {
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "harbor.store")
+    private static let registry = StoreRegistry()
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Harbor", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("harbor.sqlite")
-        if sqlite3_open(url.path, &db) != SQLITE_OK {
-            db = nil
+        HarborStore.registry.add(self)
+        openCurrent()
+    }
+
+    private final class StoreRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private let stores = NSHashTable<HarborStore>.weakObjects()
+
+        func add(_ store: HarborStore) {
+            lock.lock()
+            stores.add(store)
+            lock.unlock()
         }
-        exec("""
-        CREATE TABLE IF NOT EXISTS tasks (
-            id TEXT PRIMARY KEY,
-            project_id TEXT NOT NULL,
-            title TEXT NOT NULL,
-            notes TEXT NOT NULL,
-            status TEXT NOT NULL,
-            created_at REAL NOT NULL,
-            done_at REAL,
-            source_item_id TEXT
-        );
-        CREATE TABLE IF NOT EXISTS items (
-            id TEXT PRIMARY KEY,
-            source TEXT NOT NULL,
-            account_id TEXT NOT NULL,
-            conversation_id TEXT NOT NULL,
-            received_at REAL NOT NULL,
-            author TEXT NOT NULL,
-            title TEXT NOT NULL,
-            body TEXT NOT NULL,
-            permalink TEXT,
-            project_ids TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS maps (
-            key TEXT PRIMARY KEY,
-            project_id TEXT NOT NULL
-        );
-        """)
+
+        func live() -> [HarborStore] {
+            lock.lock()
+            defer { lock.unlock() }
+            return stores.allObjects
+        }
+    }
+
+    static func relocate(to folder: URL) throws -> String {
+        let destination = folder.standardizedFileURL
+        let current = HarborStoreLocation.directory.standardizedFileURL
+        if destination.path == current.path {
+            return "Harbor is already using this folder."
+        }
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let stores = liveStores()
+        for store in stores {
+            store.checkpointAndClose()
+        }
+        let destinationDatabase = destination.appendingPathComponent("harbor.sqlite")
+        let openingExisting = FileManager.default.fileExists(atPath: destinationDatabase.path)
+        do {
+            if !openingExisting {
+                try copyDatabase(from: current, to: destination)
+                try copySecrets(from: current, to: destination)
+                try copyNotes(from: current, to: destination)
+            }
+            UserDefaults.standard.set(destination.path, forKey: HarborStoreLocation.defaultsKey)
+            for store in stores {
+                store.openCurrent()
+            }
+            NotificationCenter.default.post(name: HarborStoreLocation.didRelocate, object: nil)
+            if openingExisting {
+                return "Harbor opened the store already in that folder. The previous store stays where it was."
+            }
+            return "Copied the current store into that folder and opened it. The previous copy stays where it was."
+        } catch {
+            for store in stores {
+                store.openCurrent()
+            }
+            throw error
+        }
+    }
+
+    private static func liveStores() -> [HarborStore] {
+        registry.live()
+    }
+
+    private static func copyDatabase(from sourceDir: URL, to destinationDir: URL) throws {
+        let names = ["harbor.sqlite", "harbor.sqlite-wal", "harbor.sqlite-shm"]
+        var copied: [URL] = []
+        do {
+            for name in names {
+                let source = sourceDir.appendingPathComponent(name)
+                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                let destination = destinationDir.appendingPathComponent(name)
+                try FileManager.default.copyItem(at: source, to: destination)
+                copied.append(destination)
+            }
+        } catch {
+            for url in copied {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw HarborStoreError.copyFailed(error.localizedDescription)
+        }
+    }
+
+    private static func copySecrets(from sourceDir: URL, to destinationDir: URL) throws {
+        try copyFolder(ProjectSecretStore.secretsRoot(in: sourceDir), to: ProjectSecretStore.secretsRoot(in: destinationDir))
+    }
+
+    private static func copyNotes(from sourceDir: URL, to destinationDir: URL) throws {
+        try copyFolder(NoteImageStore.notesRoot(in: sourceDir), to: NoteImageStore.notesRoot(in: destinationDir))
+    }
+
+    private static func copyFolder(_ source: URL, to destination: URL) throws {
+        guard FileManager.default.fileExists(atPath: source.path) else { return }
+        if FileManager.default.fileExists(atPath: destination.path) { return }
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+        } catch {
+            throw HarborStoreError.copyFailed(error.localizedDescription)
+        }
+    }
+
+    private func checkpointAndClose() {
+        queue.sync {
+            guard let db else { return }
+            sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
+            sqlite3_close(db)
+            self.db = nil
+        }
+    }
+
+    private func openCurrent() {
+        queue.sync {
+            if let db {
+                sqlite3_close(db)
+                self.db = nil
+            }
+            let dir = HarborStoreLocation.directory
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("harbor.sqlite")
+            if sqlite3_open(url.path, &db) != SQLITE_OK {
+                db = nil
+                return
+            }
+            exec("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, done_at REAL, source_item_id TEXT)")
+            exec("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, source TEXT NOT NULL, account_id TEXT NOT NULL, conversation_id TEXT NOT NULL, received_at REAL NOT NULL, author TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, permalink TEXT, project_ids TEXT NOT NULL)")
+            exec("CREATE TABLE IF NOT EXISTS maps (key TEXT PRIMARY KEY, project_id TEXT NOT NULL)")
+            exec("CREATE TABLE IF NOT EXISTS user_projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL)")
+            exec("CREATE TABLE IF NOT EXISTS user_project_repos (project_id TEXT NOT NULL, repo_id TEXT NOT NULL, checkout_path TEXT NOT NULL, PRIMARY KEY (project_id, repo_id))")
+            exec("CREATE TABLE IF NOT EXISTS user_project_assets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, target TEXT NOT NULL, created_at REAL NOT NULL, channel_name TEXT)")
+            exec("CREATE TABLE IF NOT EXISTS user_project_slack_channels (project_id TEXT NOT NULL, team_id TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT NOT NULL, workspace_name TEXT NOT NULL, PRIMARY KEY (project_id, team_id, channel_id))")
+            exec("CREATE TABLE IF NOT EXISTS user_project_notes (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL, body_rtf BLOB)")
+            exec("CREATE TABLE IF NOT EXISTS user_project_secrets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, file_name TEXT, created_at REAL NOT NULL)")
+            addAssetChannelColumnIfNeeded()
+            addNoteRTFColumnIfNeeded()
+        }
     }
 
     func tasks(for projectId: String) -> [ProjectTask] {
@@ -128,11 +269,249 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
+    func userProjects() -> [UserProject] {
+        queue.sync {
+            let rows = query("SELECT id, name FROM user_projects ORDER BY created_at ASC", bind: []) { stmt in
+                (string(stmt, 0), string(stmt, 1))
+            }
+            let memberships = query("SELECT project_id, repo_id FROM user_project_repos", bind: []) { stmt in
+                (string(stmt, 0), string(stmt, 1))
+            }
+            return rows.map { id, name in
+                UserProject(id: id, name: name, repoIds: memberships.filter { $0.0 == id }.map(\.1))
+            }
+        }
+    }
+
+    func memberships() -> [ProjectMembership] {
+        queue.sync {
+            query("SELECT project_id, repo_id, checkout_path FROM user_project_repos", bind: []) { stmt in
+                ProjectMembership(projectId: string(stmt, 0), repoId: string(stmt, 1), checkoutPath: string(stmt, 2))
+            }
+        }
+    }
+
+    func insertProject(id: String, name: String) {
+        queue.sync {
+            exec(
+                "INSERT INTO user_projects (id, name, created_at) VALUES (?, ?, ?)",
+                bind: [id, name, Date().timeIntervalSince1970]
+            )
+        }
+    }
+
+    func deleteProject(id: String) {
+        queue.sync {
+            exec("DELETE FROM user_project_repos WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_project_assets WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_project_slack_channels WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_project_notes WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_project_secrets WHERE project_id = ?", bind: [id])
+            exec("DELETE FROM user_projects WHERE id = ?", bind: [id])
+        }
+    }
+
+    func assets(for projectId: String) -> [ProjectAsset] {
+        queue.sync {
+            query(
+                "SELECT id, project_id, title, target, created_at, channel_name FROM user_project_assets WHERE project_id = ? ORDER BY created_at ASC",
+                bind: [projectId]
+            ) { stmt in
+                ProjectAsset(
+                    id: string(stmt, 0),
+                    projectId: string(stmt, 1),
+                    title: string(stmt, 2),
+                    target: string(stmt, 3),
+                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
+                    channelName: optionalString(stmt, 5)
+                )
+            }
+        }
+    }
+
+    func upsert(_ asset: ProjectAsset) {
+        queue.sync {
+            exec(
+                "INSERT OR REPLACE INTO user_project_assets (id, project_id, title, target, created_at, channel_name) VALUES (?, ?, ?, ?, ?, ?)",
+                bind: [
+                    asset.id,
+                    asset.projectId,
+                    asset.title,
+                    asset.target,
+                    asset.createdAt.timeIntervalSince1970,
+                    asset.channelName ?? NSNull(),
+                ]
+            )
+        }
+    }
+
+    func deleteAsset(id: String) {
+        queue.sync {
+            exec("DELETE FROM user_project_assets WHERE id = ?", bind: [id])
+        }
+    }
+
+    func deleteTask(id: String) {
+        queue.sync {
+            exec("DELETE FROM tasks WHERE id = ?", bind: [id])
+        }
+    }
+
+    func notes(for projectId: String) -> [ProjectNote] {
+        queue.sync {
+            query(
+                "SELECT id, project_id, title, body, created_at, updated_at, body_rtf FROM user_project_notes WHERE project_id = ? ORDER BY updated_at DESC",
+                bind: [projectId]
+            ) { stmt in
+                ProjectNote(
+                    id: string(stmt, 0),
+                    projectId: string(stmt, 1),
+                    title: string(stmt, 2),
+                    body: string(stmt, 3),
+                    bodyRTF: blob(stmt, 6),
+                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
+                    updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+                )
+            }
+        }
+    }
+
+    func upsert(_ note: ProjectNote) {
+        queue.sync {
+            exec(
+                "INSERT OR REPLACE INTO user_project_notes (id, project_id, title, body, created_at, updated_at, body_rtf) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                bind: [
+                    note.id,
+                    note.projectId,
+                    note.title,
+                    note.body,
+                    note.createdAt.timeIntervalSince1970,
+                    note.updatedAt.timeIntervalSince1970,
+                    note.bodyRTF ?? NSNull(),
+                ]
+            )
+        }
+    }
+
+    func deleteNote(id: String) {
+        queue.sync {
+            exec("DELETE FROM user_project_notes WHERE id = ?", bind: [id])
+        }
+    }
+
+    func secrets(for projectId: String) -> [ProjectSecret] {
+        queue.sync {
+            query(
+                "SELECT id, project_id, name, kind, file_name, created_at FROM user_project_secrets WHERE project_id = ? ORDER BY name ASC",
+                bind: [projectId]
+            ) { stmt in
+                ProjectSecret(
+                    id: string(stmt, 0),
+                    projectId: string(stmt, 1),
+                    name: string(stmt, 2),
+                    kind: ProjectSecretKind(rawValue: string(stmt, 3)) ?? .string,
+                    fileName: optionalString(stmt, 4),
+                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+                )
+            }
+        }
+    }
+
+    func upsert(_ secret: ProjectSecret) {
+        queue.sync {
+            exec(
+                "INSERT OR REPLACE INTO user_project_secrets (id, project_id, name, kind, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                bind: [
+                    secret.id,
+                    secret.projectId,
+                    secret.name,
+                    secret.kind.rawValue,
+                    secret.fileName ?? NSNull(),
+                    secret.createdAt.timeIntervalSince1970,
+                ]
+            )
+        }
+    }
+
+    func deleteSecret(id: String) {
+        queue.sync {
+            exec("DELETE FROM user_project_secrets WHERE id = ?", bind: [id])
+        }
+    }
+
+    func slackChannels(for projectId: String) -> [ProjectSlackChannel] {
+        queue.sync {
+            query(
+                "SELECT project_id, team_id, channel_id, channel_name, workspace_name FROM user_project_slack_channels WHERE project_id = ? ORDER BY workspace_name ASC, channel_name ASC",
+                bind: [projectId]
+            ) { stmt in
+                ProjectSlackChannel(
+                    projectId: string(stmt, 0),
+                    teamId: string(stmt, 1),
+                    channelId: string(stmt, 2),
+                    channelName: string(stmt, 3),
+                    workspaceName: string(stmt, 4)
+                )
+            }
+        }
+    }
+
+    func linkSlackChannel(_ channel: ProjectSlackChannel) {
+        queue.sync {
+            exec(
+                "INSERT OR REPLACE INTO user_project_slack_channels (project_id, team_id, channel_id, channel_name, workspace_name) VALUES (?, ?, ?, ?, ?)",
+                bind: [channel.projectId, channel.teamId, channel.channelId, channel.channelName, channel.workspaceName]
+            )
+        }
+    }
+
+    func unlinkSlackChannel(projectId: String, teamId: String, channelId: String) {
+        queue.sync {
+            exec(
+                "DELETE FROM user_project_slack_channels WHERE project_id = ? AND team_id = ? AND channel_id = ?",
+                bind: [projectId, teamId, channelId]
+            )
+        }
+    }
+
+    func addRepo(projectId: String, repoId: String, checkoutPath: String) {
+        queue.sync {
+            exec(
+                "INSERT OR REPLACE INTO user_project_repos (project_id, repo_id, checkout_path) VALUES (?, ?, ?)",
+                bind: [projectId, repoId, checkoutPath]
+            )
+        }
+    }
+
+    func removeRepo(projectId: String, repoId: String) {
+        queue.sync {
+            exec("DELETE FROM user_project_repos WHERE project_id = ? AND repo_id = ?", bind: [projectId, repoId])
+        }
+    }
+
     func mappedProject(for key: String) -> String? {
         queue.sync {
             query("SELECT project_id FROM maps WHERE key = ?", bind: [key]) { stmt in
                 string(stmt, 0)
             }.first
+        }
+    }
+
+    private func addAssetChannelColumnIfNeeded() {
+        let columns = query("PRAGMA table_info(user_project_assets)", bind: []) { stmt in
+            string(stmt, 1)
+        }
+        if !columns.contains("channel_name") {
+            exec("ALTER TABLE user_project_assets ADD COLUMN channel_name TEXT")
+        }
+    }
+
+    private func addNoteRTFColumnIfNeeded() {
+        let columns = query("PRAGMA table_info(user_project_notes)", bind: []) { stmt in
+            string(stmt, 1)
+        }
+        if !columns.contains("body_rtf") {
+            exec("ALTER TABLE user_project_notes ADD COLUMN body_rtf BLOB")
         }
     }
 
@@ -166,6 +545,10 @@ final class HarborStore: @unchecked Sendable {
                 sqlite3_bind_text(stmt, i, text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
             case let number as Double:
                 sqlite3_bind_double(stmt, i, number)
+            case let data as Data:
+                _ = data.withUnsafeBytes { raw in
+                    sqlite3_bind_blob(stmt, i, raw.baseAddress, Int32(data.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                }
             case is NSNull:
                 sqlite3_bind_null(stmt, i)
             default:
@@ -182,5 +565,11 @@ final class HarborStore: @unchecked Sendable {
     private func optionalString(_ stmt: OpaquePointer, _ index: Int32) -> String? {
         guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
         return string(stmt, index)
+    }
+
+    private func blob(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
+        guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+        guard let bytes = sqlite3_column_blob(stmt, index) else { return Data() }
+        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, index)))
     }
 }

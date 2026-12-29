@@ -7,8 +7,16 @@ import SwiftUI
 final class HarborSession {
     var shell = AppShell()
     var projects: [TrackedProject] = []
+    var discoveredRepos: [TrackedProject] = []
+    var userProjects: [UserProject] = []
     var selectedProjectId: String?
+    var selectedUserProjectId: String?
     var showingUnmatched = false
+    var workspaceTab: WorkspaceTab = .overview
+    var detailSelection: DetailSelection?
+    var showNewProject = false
+    var addRepoProjectId: String?
+    var newProjectName = ""
     var items: [ChannelItem] = []
     var tasks: [ProjectTask] = []
     var probes: [SSHProbe] = []
@@ -18,19 +26,104 @@ final class HarborSession {
     var isRefreshing = false
     var filter = ""
     var newTaskTitle = ""
+    var taskComposerFocus = 0
+    var projectAssets: [ProjectAsset] = []
+    var newAssetTitle = ""
+    var newAssetTarget = ""
+    var projectNotes: [ProjectNote] = []
+    var selectedNoteId: String?
+    var noteTitleDraft = ""
+    var noteBodyDraft = ""
+    var noteBodyRTF = Data()
+    var noteEditorEpoch = 0
+    var noteTitleFocus = 0
+    var projectSecrets: [ProjectSecret] = []
+    var newSecretName = ""
+    var newSecretValue = ""
+    var newSecretKind: ProjectSecretKind = .string
+    var newSecretFileURL: URL?
+    var revealedSecretId: String?
+    var secretNote = ""
+    var projectSlackChannels: [ProjectSlackChannel] = []
+    var availableSlackChannels: [SlackChannelChoice] = []
+    var selectedSlackChannelId = ""
+    var slackLinkNote = ""
+    var isSlackBusy = false
     var scanNote = "Scanning local checkouts…"
+    var aiSessions: [AISession] = []
+    var aiSkills: [AISkill] = []
+    var projectAISessions: [LabeledAISession] = []
+    var projectAISkills: [LabeledAISkill] = []
 
     private let store = HarborStore()
     private var refreshTask: Task<Void, Never>?
+    private var storeObserver: NSObjectProtocol?
+    private var noteSaveTask: Task<Void, Never>?
 
     var selectedProject: TrackedProject? {
         projects.first(where: { $0.id == selectedProjectId })
+    }
+
+    var selectedUserProject: UserProject? {
+        userProjects.first(where: { $0.id == selectedUserProjectId })
+    }
+
+    var showingProjectOverview: Bool {
+        !showingUnmatched && selectedProjectId == nil && selectedUserProject != nil
+    }
+
+    func repos(in userProject: UserProject) -> [TrackedProject] {
+        userProject.repoIds.compactMap { repo(for: $0) }
     }
 
     var filteredProjects: [TrackedProject] {
         let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return projects }
         return projects.filter { $0.title.localizedCaseInsensitiveContains(q) || ($0.primaryPath ?? "").localizedCaseInsensitiveContains(q) }
+    }
+
+    var filteredUserProjects: [UserProject] {
+        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return userProjects }
+        return userProjects.compactMap { project in
+            if project.name.localizedCaseInsensitiveContains(q) {
+                return project
+            }
+            let repoIds = project.repoIds.filter { repoId in
+                guard let repo = repo(for: repoId) else { return false }
+                return repo.title.localizedCaseInsensitiveContains(q) || (repo.primaryPath ?? "").localizedCaseInsensitiveContains(q)
+            }
+            guard !repoIds.isEmpty else { return nil }
+            return UserProject(id: project.id, name: project.name, repoIds: repoIds)
+        }
+    }
+
+    func repo(for repoId: String) -> TrackedProject? {
+        projects.first(where: { $0.id == repoId }) ?? discoveredRepos.first(where: { $0.id == repoId })
+    }
+
+    func aiSession(for id: String) -> (session: AISession, note: String)? {
+        if let session = aiSessions.first(where: { $0.id == id }) {
+            return (session, selectedProject?.title ?? URL(fileURLWithPath: session.folder).lastPathComponent)
+        }
+        if let labeled = projectAISessions.first(where: { $0.id == id }) {
+            return (labeled.session, labeled.repoTitle)
+        }
+        return nil
+    }
+
+    func aiSkill(for id: String) -> (skill: AISkill, note: String)? {
+        if let skill = aiSkills.first(where: { $0.id == id }) {
+            return (skill, skill.scope == "global" ? "global" : "repo")
+        }
+        if let labeled = projectAISkills.first(where: { $0.id == id }) {
+            return (labeled.skill, labeled.repoTitle)
+        }
+        return nil
+    }
+
+    func channelItem(for id: String) -> ChannelItem? {
+        items.first(where: { $0.id == id })
     }
 
     var unmatchedItems: [ChannelItem] {
@@ -44,6 +137,7 @@ final class HarborSession {
 
     func start() {
         connections.ghAvailable = ProcessRunner.findExecutable("gh") != nil
+        userProjects = store.userProjects()
         Task { items = await ChannelBridge.cachedItems() }
         refresh()
         refreshTask = Task { [weak self] in
@@ -55,6 +149,20 @@ final class HarborSession {
         if let note = Diagnostics.pendingCrashNote {
             shell.pendingCrashNote = note
             shell.showCrashPrompt = true
+        }
+        storeObserver = NotificationCenter.default.addObserver(
+            forName: HarborStoreLocation.didRelocate,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.reloadAfterStoreMove()
+            }
+        }
+        Task { @MainActor in
+            if ServiceOnboarding.shouldPresentOnLaunch() {
+                shell.showServiceOnboarding = true
+            }
         }
     }
 
@@ -96,65 +204,284 @@ final class HarborSession {
                 }
                 grouped[id] = project
             }
-            var built = grouped.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            if let index = built.firstIndex(where: { project in
-                project.checkouts.contains(where: { $0.path.contains("recheio-duo-ui-work") })
-            }) ?? built.indices.first {
-                built[index] = GitStateService.refresh(built[index])
-                let selected = built[index]
+            let built = grouped.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            await MainActor.run {
+                self.hosts = hosts
+                self.accounts = accounts
+                self.discoveredRepos = built
+                self.userProjects = self.store.userProjects()
+                self.projects = self.trackedAddedRepos(from: built)
+                if let selected = self.selectedProjectId, !self.projects.contains(where: { $0.id == selected }) {
+                    self.selectedProjectId = nil
+                }
+                if let selectedUser = self.selectedUserProjectId, !self.userProjects.contains(where: { $0.id == selectedUser }) {
+                    self.selectedUserProjectId = nil
+                }
+                self.loadTasks()
+                self.loadProjectNotes()
+                self.loadProjectSecrets()
+                self.scanNote = built.isEmpty
+                    ? "No GitHub checkouts found in the default folders."
+                    : "Found \(built.count) local checkouts."
+                self.isRefreshing = false
+                self.loadLocalAI()
+                self.loadProjectAI()
+            }
+            await self.loadMatchedChannelItems()
+            if let selected = await MainActor.run(body: { self.selectedProject }) {
+                let updated = GitStateService.refresh(selected)
                 await MainActor.run {
-                    self.hosts = hosts
-                    self.accounts = accounts
-                    self.projects = built
-                    if self.selectedProjectId == nil {
-                        self.selectedProjectId = selected.id
+                    if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
+                        self.projects[index] = updated
                     }
-                    self.loadTasks()
-                    self.scanNote = built.isEmpty ? "No GitHub checkouts found in the default folders." : "Tracking \(built.count) projects."
-                    self.isRefreshing = false
+                    self.loadLocalAI()
                 }
-                await self.loadMatchedChannelItems()
-            } else {
-                await MainActor.run {
-                    self.hosts = hosts
-                    self.accounts = accounts
-                    self.projects = []
-                    self.scanNote = "No GitHub checkouts found in the default folders."
-                    self.isRefreshing = false
-                }
+            } else if let overviewRepos = await MainActor.run(body: { self.selectedUserProject.map { self.repos(in: $0) } }) {
+                await self.refreshRepos(overviewRepos)
             }
             await self.probeSSH(hosts: hosts)
-            await self.refreshRemaining(built)
+            let added = await MainActor.run { self.projects }
+            await self.refreshRemaining(added)
         }
     }
 
     func refreshSelected() {
-        guard let project = selectedProject else { return }
-        Task.detached {
-            let updated = GitStateService.refresh(project)
-            await MainActor.run {
-                if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
-                    self.projects[index] = updated
+        if let project = selectedProject {
+            Task.detached {
+                let updated = GitStateService.refresh(project)
+                await MainActor.run {
+                    if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
+                        self.projects[index] = updated
+                    }
+                    self.loadLocalAI()
                 }
             }
+            return
+        }
+        guard let userProject = selectedUserProject else { return }
+        let overviewRepos = repos(in: userProject)
+        Task.detached {
+            await self.refreshRepos(overviewRepos)
+            await MainActor.run { self.loadProjectAI() }
         }
     }
 
     func select(projectId: String) {
         showingUnmatched = false
+        workspaceTab = .overview
+        detailSelection = nil
         selectedProjectId = projectId
+        if selectedUserProjectId == nil || !(selectedUserProject?.repoIds.contains(projectId) ?? false) {
+            selectedUserProjectId = userProjects.first(where: { $0.repoIds.contains(projectId) })?.id
+        }
+        projectAISessions = []
+        projectAISkills = []
+        availableSlackChannels = []
+        selectedSlackChannelId = ""
+        slackLinkNote = ""
         loadTasks()
+        loadLocalAI()
+        loadProjectAssets()
+        loadProjectNotes()
+        loadProjectSecrets()
+        loadProjectSlackChannels()
+        refreshSelected()
+    }
+
+    func selectUserProject(id: String) {
+        showingUnmatched = false
+        workspaceTab = .overview
+        detailSelection = nil
+        selectedUserProjectId = id
+        selectedProjectId = nil
+        aiSessions = []
+        aiSkills = []
+        loadTasks()
+        loadProjectAssets()
+        loadProjectNotes()
+        loadProjectSecrets()
+        loadProjectSlackChannels()
+        loadProjectAI()
         refreshSelected()
     }
 
     func selectUnmatched() {
+        saveSelectedNote()
         showingUnmatched = true
+        workspaceTab = .overview
+        detailSelection = nil
         selectedProjectId = nil
+        selectedUserProjectId = nil
         tasks = []
+        aiSessions = []
+        aiSkills = []
+        projectAISessions = []
+        projectAISkills = []
+        projectAssets = []
+        newAssetTitle = ""
+        newAssetTarget = ""
+        clearNotes()
+        clearSecrets()
+        projectSlackChannels = []
+        availableSlackChannels = []
+        selectedSlackChannelId = ""
+        slackLinkNote = ""
+    }
+
+    func beginNewProject() {
+        newProjectName = ""
+        showNewProject = true
+    }
+
+    func createProject() {
+        let name = newProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let id = UUID().uuidString
+        store.insertProject(id: id, name: name)
+        userProjects = store.userProjects()
+        newProjectName = ""
+        showNewProject = false
+        selectUserProject(id: id)
+        beginAddRepo(projectId: id)
+    }
+
+    func beginAddRepo(projectId: String) {
+        addRepoProjectId = projectId
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.canCreateDirectories = false
+        panel.prompt = "Add"
+        panel.message = "Choose one or more git checkouts to add to this project."
+        let projectsRoot = URL(fileURLWithPath: "/Volumes/Lexar/Projects")
+        if FileManager.default.fileExists(atPath: projectsRoot.path) {
+            panel.directoryURL = projectsRoot
+        }
+        guard panel.runModal() == .OK else { return }
+        addFolders(panel.urls)
+    }
+
+    func addFolders(_ urls: [URL]) {
+        guard let projectId = addRepoProjectId else { return }
+        var addedIds: [String] = []
+        var skipped = 0
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            guard let checkout = RepoScanner.inspectCheckout(at: url),
+                  let project = trackedProject(from: checkout, hosts: hosts, accounts: accounts)
+            else {
+                skipped += 1
+                continue
+            }
+            store.addRepo(projectId: projectId, repoId: project.id, checkoutPath: path)
+            if let index = discoveredRepos.firstIndex(where: { $0.id == project.id }) {
+                if !discoveredRepos[index].checkouts.contains(where: { $0.path == path }) {
+                    discoveredRepos[index].checkouts.append(CheckoutInfo(path: path, branch: checkout.branch, dirty: false))
+                }
+            } else {
+                discoveredRepos.append(project)
+            }
+            addedIds.append(project.id)
+        }
+        userProjects = store.userProjects()
+        projects = trackedAddedRepos(from: discoveredRepos)
+        if skipped == 1 {
+            scanNote = "Skipped 1 folder that is not a git checkout."
+        } else if skipped > 1 {
+            scanNote = "Skipped \(skipped) folders that are not git checkouts."
+        } else if addedIds.count == 1 {
+            scanNote = "Added 1 repo."
+        } else if addedIds.count > 1 {
+            scanNote = "Added \(addedIds.count) repos."
+        }
+        if !addedIds.isEmpty {
+            selectUserProject(id: projectId)
+        }
+    }
+
+    func removeProject(id: String) {
+        let removedRepoIds = Set(userProjects.first(where: { $0.id == id })?.repoIds ?? [])
+        ProjectSecretStore.deleteAll(store.secrets(for: id), projectId: id)
+        NoteImageStore.deleteProject(projectId: id)
+        store.deleteProject(id: id)
+        userProjects = store.userProjects()
+        projects = trackedAddedRepos(from: discoveredRepos)
+        if selectedUserProjectId == id {
+            selectedUserProjectId = nil
+            selectedProjectId = nil
+            tasks = []
+            aiSessions = []
+            aiSkills = []
+            projectAISessions = []
+            projectAISkills = []
+            projectAssets = []
+            newAssetTitle = ""
+            newAssetTarget = ""
+            clearNotes()
+            clearSecrets()
+            projectSlackChannels = []
+            availableSlackChannels = []
+            selectedSlackChannelId = ""
+            slackLinkNote = ""
+        } else if let selected = selectedProjectId, removedRepoIds.contains(selected), !projects.contains(where: { $0.id == selected }) {
+            selectedProjectId = nil
+            loadTasks()
+            loadLocalAI()
+            loadProjectAI()
+        }
+    }
+
+    func removeRepo(projectId: String, repoId: String) {
+        store.removeRepo(projectId: projectId, repoId: repoId)
+        userProjects = store.userProjects()
+        projects = trackedAddedRepos(from: discoveredRepos)
+        if selectedProjectId == repoId, !projects.contains(where: { $0.id == repoId }) {
+            selectedProjectId = nil
+            selectedUserProjectId = projectId
+            loadTasks()
+            loadLocalAI()
+            loadProjectAI()
+        } else if selectedUserProjectId == projectId, selectedProjectId == nil {
+            loadProjectAI()
+            loadProjectAssets()
+            loadProjectSlackChannels()
+        }
+    }
+
+    private func trackedAddedRepos(from discovered: [TrackedProject]) -> [TrackedProject] {
+        let memberships = store.memberships()
+        var byId: [String: TrackedProject] = [:]
+        for membership in memberships {
+            var repo = discovered.first(where: { $0.id == membership.repoId })
+                ?? discovered.first(where: { $0.checkouts.contains(where: { $0.path == membership.checkoutPath }) })
+            if repo == nil, let checkout = RepoScanner.inspectCheckout(at: URL(fileURLWithPath: membership.checkoutPath)) {
+                repo = trackedProject(from: checkout, hosts: hosts, accounts: accounts)
+            }
+            guard var repo else { continue }
+            if let index = repo.checkouts.firstIndex(where: { $0.path == membership.checkoutPath }) {
+                let chosen = repo.checkouts.remove(at: index)
+                repo.checkouts.insert(chosen, at: 0)
+            } else {
+                repo.checkouts.insert(CheckoutInfo(path: membership.checkoutPath, branch: nil, dirty: false), at: 0)
+            }
+            byId[repo.id] = repo
+        }
+        return byId.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    func beginNewTask() {
+        workspaceTab = .tasks
+        let title = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty {
+            taskComposerFocus += 1
+            return
+        }
+        addTask()
     }
 
     func addTask() {
-        guard let projectId = selectedProjectId else { return }
+        guard let projectId = selectedProjectId ?? selectedUserProjectId else { return }
         let title = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         let task = ProjectTask(
@@ -185,11 +512,178 @@ final class HarborSession {
         loadTasks()
     }
 
+    func removeTask(_ task: ProjectTask) {
+        store.deleteTask(id: task.id)
+        if detailSelection == .task(task.id) {
+            detailSelection = nil
+        }
+        loadTasks()
+    }
+
+    func addProjectAsset() {
+        guard let projectId = selectedUserProjectId else { return }
+        let title = newAssetTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = newAssetTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !target.isEmpty else { return }
+        store.upsert(
+            ProjectAsset(
+                id: UUID().uuidString,
+                projectId: projectId,
+                title: title,
+                target: target,
+                createdAt: Date()
+            )
+        )
+        newAssetTitle = ""
+        newAssetTarget = ""
+        loadProjectAssets()
+    }
+
+    func removeProjectAsset(_ asset: ProjectAsset) {
+        store.deleteAsset(id: asset.id)
+        if detailSelection == .asset(asset.id) {
+            detailSelection = nil
+        }
+        loadProjectAssets()
+    }
+
+    func openProjectAsset(_ asset: ProjectAsset) {
+        let raw = asset.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        if raw.contains("://"), let url = URL(string: raw) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let path = (raw as NSString).expandingTildeInPath
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    func loadSlackChannelsForLinking() {
+        isSlackBusy = true
+        slackLinkNote = "Loading Slack channels…"
+        Task {
+            var channels: [SlackChannelChoice] = []
+            var notes: [String] = []
+            var seen = Set<String>()
+            for workspace in ChannelSecrets.savedSlackWorkspaces() {
+                let result = await SlackIngestor.listChannels(teamId: workspace.teamId, workspaceName: workspace.name)
+                for channel in result.channels where seen.insert(channel.id).inserted {
+                    channels.append(channel)
+                }
+                if let failure = result.failure {
+                    notes.append("\(workspace.name): \(failure)")
+                }
+            }
+            let cached = SlackDesktopCache.channelChoices()
+            var cachedAdded = 0
+            for channel in cached where seen.insert(channel.id).inserted {
+                channels.append(channel)
+                cachedAdded += 1
+            }
+            if cachedAdded > 0 {
+                notes.append("\(cachedAdded) channels came from the Slack desktop cache.")
+            }
+            await MainActor.run {
+                self.availableSlackChannels = channels
+                if self.selectedSlackChannelId.isEmpty || !channels.contains(where: { $0.id == self.selectedSlackChannelId }) {
+                    self.selectedSlackChannelId = channels.first?.id ?? ""
+                }
+                self.isSlackBusy = false
+                if channels.isEmpty {
+                    self.slackLinkNote = notes.isEmpty
+                        ? "No Slack channels were readable. Connect a token or scan the Slack desktop cache."
+                        : notes.joined(separator: " ")
+                } else {
+                    self.slackLinkNote = notes.isEmpty ? "\(channels.count) channels ready to link." : "\(channels.count) channels ready to link. \(notes.joined(separator: " "))"
+                }
+            }
+        }
+    }
+
+    func linkSelectedSlackChannel() {
+        guard let projectId = selectedUserProjectId else { return }
+        guard let choice = availableSlackChannels.first(where: { $0.id == selectedSlackChannelId }) else {
+            slackLinkNote = "Load Slack channels, then pick one to link."
+            return
+        }
+        store.linkSlackChannel(
+            ProjectSlackChannel(
+                projectId: projectId,
+                teamId: choice.teamId,
+                channelId: choice.channelId,
+                channelName: choice.channelName,
+                workspaceName: choice.workspaceName
+            )
+        )
+        loadProjectSlackChannels()
+        slackLinkNote = "Linked \(choice.channelName) from \(choice.workspaceName)."
+    }
+
+    func unlinkSlackChannel(_ channel: ProjectSlackChannel) {
+        store.unlinkSlackChannel(projectId: channel.projectId, teamId: channel.teamId, channelId: channel.channelId)
+        loadProjectSlackChannels()
+        slackLinkNote = "Unlinked \(channel.channelName)."
+    }
+
+    func importLinkedSlackAssets() {
+        guard selectedUserProjectId != nil else { return }
+        let channels = projectSlackChannels
+        guard !channels.isEmpty else {
+            slackLinkNote = "Link a Slack channel before importing files and links."
+            return
+        }
+        isSlackBusy = true
+        slackLinkNote = "Importing files and links…"
+        Task {
+            var imported = 0
+            var notes: [String] = []
+            for channel in channels {
+                let tokenResult = await SlackIngestor.importAssets(from: channel)
+                if tokenResult.failure == nil {
+                    for asset in tokenResult.assets {
+                        store.upsert(asset)
+                        imported += 1
+                    }
+                    continue
+                }
+                let cacheResult = SlackDesktopCache.importAssets(from: channel)
+                for asset in cacheResult.assets {
+                    store.upsert(asset)
+                    imported += 1
+                }
+                if cacheResult.assets.isEmpty {
+                    let tokenNote = tokenResult.failure ?? "Slack token import failed."
+                    let cacheNote = cacheResult.note ?? "The Slack desktop cache had no files or links."
+                    notes.append("\(channel.channelName): \(tokenNote) \(cacheNote)")
+                } else if let cacheNote = cacheResult.note {
+                    notes.append("\(channel.channelName): \(cacheNote)")
+                }
+            }
+            await MainActor.run {
+                self.loadProjectAssets()
+                self.isSlackBusy = false
+                if imported == 0 {
+                    self.slackLinkNote = notes.isEmpty
+                        ? "The linked channels were readable, but no files or links were found."
+                        : notes.joined(separator: " ")
+                } else {
+                    let extra = notes.isEmpty ? "" : " \(notes.joined(separator: " "))"
+                    self.slackLinkNote = "Imported \(imported) files and links.\(extra)"
+                }
+            }
+        }
+    }
+
     func assign(_ item: ChannelItem, to projectId: String) {
         Task {
             await ChannelBridge.assign(item, to: [projectId], alwaysMap: false)
             let loaded = await ChannelBridge.cachedItems()
-            await MainActor.run { self.items = loaded }
+            await MainActor.run {
+                self.items = loaded
+                if self.detailSelection == .item(item.id) {
+                    self.detailSelection = nil
+                }
+            }
         }
     }
 
@@ -228,12 +722,351 @@ final class HarborSession {
         store.openTaskCount(for: projectId)
     }
 
+    func loadLocalAI() {
+        guard let project = selectedProject else {
+            aiSessions = []
+            aiSkills = []
+            return
+        }
+        let projectId = project.id
+        Task.detached {
+            let result = LocalAIScanner.scan(for: project)
+            await MainActor.run {
+                guard self.selectedProjectId == projectId else { return }
+                self.aiSessions = result.sessions
+                self.aiSkills = result.skills
+            }
+        }
+    }
+
+    func loadProjectAI() {
+        guard selectedProjectId == nil, let userProject = selectedUserProject else {
+            projectAISessions = []
+            projectAISkills = []
+            return
+        }
+        let projectId = userProject.id
+        let overviewRepos = repos(in: userProject)
+        Task.detached {
+            var sessions: [LabeledAISession] = []
+            var skills: [LabeledAISkill] = []
+            var seenGlobal = Set<String>()
+            for repo in overviewRepos {
+                let result = LocalAIScanner.scan(for: repo)
+                sessions.append(contentsOf: result.sessions.map {
+                    LabeledAISession(repoId: repo.id, repoTitle: repo.title, session: $0)
+                })
+                for skill in result.skills {
+                    if skill.scope == "global" {
+                        guard seenGlobal.insert(skill.id).inserted else { continue }
+                        skills.append(LabeledAISkill(repoId: "global", repoTitle: "global", skill: skill))
+                    } else {
+                        skills.append(LabeledAISkill(repoId: repo.id, repoTitle: repo.title, skill: skill))
+                    }
+                }
+            }
+            sessions.sort { ($0.session.updatedAt ?? .distantPast) > ($1.session.updatedAt ?? .distantPast) }
+            await MainActor.run {
+                guard self.selectedUserProjectId == projectId, self.selectedProjectId == nil else { return }
+                self.projectAISessions = sessions
+                self.projectAISkills = skills
+            }
+        }
+    }
+
+    private func reloadAfterStoreMove() {
+        userProjects = store.userProjects()
+        if let selectedUser = selectedUserProjectId, !userProjects.contains(where: { $0.id == selectedUser }) {
+            selectedUserProjectId = nil
+        }
+        detailSelection = nil
+        loadTasks()
+        loadProjectAssets()
+        loadProjectNotes()
+        loadProjectSecrets()
+        loadProjectSlackChannels()
+        Task { items = await ChannelBridge.cachedItems() }
+    }
+
+    func selectTab(_ tab: WorkspaceTab) {
+        if workspaceTab == .notes {
+            saveSelectedNote()
+        }
+        if workspaceTab == .secrets {
+            revealedSecretId = nil
+        }
+        if tab == .notes || tab == .secrets {
+            detailSelection = nil
+        }
+        workspaceTab = tab
+    }
+
+    func beginAddSecret() {
+        workspaceTab = .secrets
+        detailSelection = nil
+    }
+
+    func chooseSecretFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose a file to keep with this project. Harbor copies it into the store folder."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        newSecretFileURL = url
+        if newSecretName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            newSecretName = url.lastPathComponent
+        }
+    }
+
+    func addProjectSecret() {
+        guard let projectId = selectedUserProjectId else { return }
+        let name = newSecretName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let id = UUID().uuidString
+        switch newSecretKind {
+        case .string:
+            let value = newSecretValue
+            guard !value.isEmpty else { return }
+            ProjectSecretStore.saveString(value, projectId: projectId, secretId: id)
+            store.upsert(
+                ProjectSecret(
+                    id: id,
+                    projectId: projectId,
+                    name: name,
+                    kind: .string,
+                    fileName: nil,
+                    createdAt: Date()
+                )
+            )
+        case .file:
+            guard let source = newSecretFileURL else { return }
+            do {
+                try ProjectSecretStore.copyFile(from: source, projectId: projectId, secretId: id)
+            } catch {
+                secretNote = "Harbor could not copy that file."
+                return
+            }
+            store.upsert(
+                ProjectSecret(
+                    id: id,
+                    projectId: projectId,
+                    name: name,
+                    kind: .file,
+                    fileName: source.lastPathComponent,
+                    createdAt: Date()
+                )
+            )
+        }
+        newSecretName = ""
+        newSecretValue = ""
+        newSecretFileURL = nil
+        secretNote = ""
+        revealedSecretId = nil
+        loadProjectSecrets()
+    }
+
+    func toggleReveal(_ secret: ProjectSecret) {
+        guard secret.kind == .string else { return }
+        revealedSecretId = revealedSecretId == secret.id ? nil : secret.id
+    }
+
+    func revealedValue(for secret: ProjectSecret) -> String? {
+        guard revealedSecretId == secret.id, secret.kind == .string else { return nil }
+        return ProjectSecretStore.stringValue(projectId: secret.projectId, secretId: secret.id)
+    }
+
+    func copySecret(_ secret: ProjectSecret) {
+        guard let value = ProjectSecretStore.copy(for: secret) else {
+            secretNote = "Harbor could not read that secret."
+            return
+        }
+        ProjectSecretStore.paste(value)
+        secretNote = secret.kind == .file ? "Copied the file path." : "Copied."
+    }
+
+    func removeProjectSecret(_ secret: ProjectSecret) {
+        ProjectSecretStore.delete(secret)
+        store.deleteSecret(id: secret.id)
+        if revealedSecretId == secret.id {
+            revealedSecretId = nil
+        }
+        loadProjectSecrets()
+    }
+
+    func beginNewNote() {
+        guard selectedUserProjectId != nil else { return }
+        saveSelectedNote()
+        workspaceTab = .notes
+        detailSelection = nil
+        createNote()
+    }
+
+    func createNote() {
+        guard let projectId = selectedUserProjectId else { return }
+        saveSelectedNote()
+        let now = Date()
+        let note = ProjectNote(
+            id: UUID().uuidString,
+            projectId: projectId,
+            title: "",
+            body: "",
+            bodyRTF: nil,
+            createdAt: now,
+            updatedAt: now
+        )
+        store.upsert(note)
+        projectNotes = store.notes(for: projectId)
+        selectedNoteId = note.id
+        noteTitleDraft = ""
+        noteBodyDraft = ""
+        noteBodyRTF = Data()
+        noteEditorEpoch += 1
+        noteTitleFocus += 1
+    }
+
+    func selectNote(_ id: String) {
+        guard selectedNoteId != id else { return }
+        saveSelectedNote()
+        selectedNoteId = id
+        guard let note = projectNotes.first(where: { $0.id == id }) else { return }
+        noteTitleDraft = note.title
+        noteBodyDraft = note.body
+        noteBodyRTF = note.bodyRTF ?? Data()
+        noteEditorEpoch += 1
+    }
+
+    func scheduleNoteSave() {
+        noteSaveTask?.cancel()
+        noteSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.saveSelectedNote()
+        }
+    }
+
+    func saveSelectedNote() {
+        noteSaveTask?.cancel()
+        noteSaveTask = nil
+        guard let id = selectedNoteId,
+              var note = projectNotes.first(where: { $0.id == id })
+        else { return }
+        let nextRTF = noteBodyRTF.isEmpty ? nil : noteBodyRTF
+        guard note.title != noteTitleDraft || note.body != noteBodyDraft || note.bodyRTF != nextRTF else { return }
+        note.title = noteTitleDraft
+        note.body = noteBodyDraft
+        note.bodyRTF = nextRTF
+        note.updatedAt = Date()
+        store.upsert(note)
+        if let index = projectNotes.firstIndex(where: { $0.id == id }) {
+            projectNotes[index] = note
+            projectNotes.sort { $0.updatedAt > $1.updatedAt }
+        }
+    }
+
+    func deleteSelectedNote() {
+        guard let id = selectedNoteId else { return }
+        noteSaveTask?.cancel()
+        noteSaveTask = nil
+        if let projectId = selectedUserProjectId {
+            NoteImageStore.deleteNote(projectId: projectId, noteId: id)
+        }
+        store.deleteNote(id: id)
+        selectedNoteId = nil
+        noteTitleDraft = ""
+        noteBodyDraft = ""
+        noteBodyRTF = Data()
+        noteEditorEpoch += 1
+        loadProjectNotes()
+    }
+
+    func openNote(_ note: ProjectNote) {
+        selectTab(.notes)
+        selectNote(note.id)
+    }
+
     private func loadTasks() {
-        guard let id = selectedProjectId else {
+        guard let id = selectedProjectId ?? selectedUserProjectId else {
             tasks = []
             return
         }
         tasks = store.tasks(for: id)
+    }
+
+    private func loadProjectAssets() {
+        guard let projectId = selectedUserProjectId else {
+            projectAssets = []
+            return
+        }
+        projectAssets = store.assets(for: projectId)
+    }
+
+    private func loadProjectNotes() {
+        saveSelectedNote()
+        guard let projectId = selectedUserProjectId else {
+            clearNotes()
+            return
+        }
+        let previousId = selectedNoteId
+        projectNotes = store.notes(for: projectId)
+        if let previousId, projectNotes.contains(where: { $0.id == previousId }) {
+            selectedNoteId = previousId
+            return
+        }
+        if let first = projectNotes.first {
+            selectedNoteId = first.id
+            noteTitleDraft = first.title
+            noteBodyDraft = first.body
+            noteBodyRTF = first.bodyRTF ?? Data()
+            noteEditorEpoch += 1
+        } else {
+            selectedNoteId = nil
+            noteTitleDraft = ""
+            noteBodyDraft = ""
+            noteBodyRTF = Data()
+            noteEditorEpoch += 1
+        }
+    }
+
+    private func clearNotes() {
+        noteSaveTask?.cancel()
+        noteSaveTask = nil
+        projectNotes = []
+        selectedNoteId = nil
+        noteTitleDraft = ""
+        noteBodyDraft = ""
+        noteBodyRTF = Data()
+        noteEditorEpoch += 1
+    }
+
+    private func loadProjectSecrets() {
+        guard let projectId = selectedUserProjectId else {
+            clearSecrets()
+            return
+        }
+        projectSecrets = store.secrets(for: projectId)
+        if let revealedSecretId, !projectSecrets.contains(where: { $0.id == revealedSecretId }) {
+            self.revealedSecretId = nil
+        }
+    }
+
+    private func clearSecrets() {
+        projectSecrets = []
+        newSecretName = ""
+        newSecretValue = ""
+        newSecretKind = .string
+        newSecretFileURL = nil
+        revealedSecretId = nil
+        secretNote = ""
+    }
+
+    private func loadProjectSlackChannels() {
+        guard let projectId = selectedUserProjectId else {
+            projectSlackChannels = []
+            return
+        }
+        projectSlackChannels = store.slackChannels(for: projectId)
     }
 
     private func probeSSH(hosts: [SSHHost]) async {
@@ -253,6 +1086,17 @@ final class HarborSession {
         }
     }
 
+    private func refreshRepos(_ repos: [TrackedProject]) async {
+        for project in repos {
+            let updated = GitStateService.refresh(project)
+            await MainActor.run {
+                if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
+                    self.projects[index] = updated
+                }
+            }
+        }
+    }
+
     private func refreshRemaining(_ built: [TrackedProject]) async {
         let selectedId = await MainActor.run { self.selectedProjectId }
         for project in built where project.id != selectedId {
@@ -263,6 +1107,45 @@ final class HarborSession {
                 }
             }
         }
+    }
+
+    private func trackedProject(from checkout: DiscoveredCheckout, hosts: [SSHHost], accounts: [GitHubAccount]) -> TrackedProject? {
+        let path = URL(fileURLWithPath: checkout.path).standardizedFileURL.path
+        let origin = checkout.origin
+        let hostname: String
+        let owner: String
+        let repo: String
+        let id: String
+        if let origin, let originOwner = origin.owner, let originRepo = origin.repo {
+            hostname = Self.canonicalHost(origin.host ?? "github.com", hosts: hosts)
+            owner = originOwner
+            repo = originRepo
+            id = "\(hostname)/\(owner)/\(repo)"
+        } else {
+            hostname = "local"
+            owner = "local"
+            repo = checkout.name
+            id = "local:\(path)"
+        }
+        return TrackedProject(
+            id: id,
+            hostname: hostname,
+            owner: owner,
+            repo: repo,
+            originURL: origin?.url ?? "",
+            usesSSH: origin?.usesSSH ?? false,
+            sshAlias: hosts.first(where: { $0.matches(origin?.host ?? hostname) })?.primaryAlias,
+            account: accounts.first?.user,
+            defaultBranch: nil,
+            checkouts: [CheckoutInfo(path: path, branch: checkout.branch, dirty: false)],
+            worktrees: [],
+            localBranches: [],
+            originBranches: [],
+            pullRequests: [],
+            lastRefresh: nil,
+            stale: false,
+            statusNote: nil
+        )
     }
 
     nonisolated private static func canonicalHost(_ host: String, hosts: [SSHHost]) -> String {

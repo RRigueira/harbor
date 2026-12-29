@@ -22,6 +22,12 @@ struct ContentView: View {
         .sheet(isPresented: $session.shell.showConnections) {
             ChannelBridge.connectionsSheet()
         }
+        .sheet(isPresented: $session.shell.showServiceOnboarding) {
+            ServiceOnboardingSheet()
+        }
+        .sheet(isPresented: $session.showNewProject) {
+            NewProjectSheet(session: session)
+        }
         .sheet(isPresented: $session.shell.showAbout) {
             AboutSheet()
         }
@@ -46,18 +52,20 @@ struct ContentView: View {
 
     @ViewBuilder
     private var mainBody: some View {
-        if session.showingUnmatched {
-            UnmatchedView(session: session)
-        } else {
-            HStack(alignment: .top, spacing: 14) {
+        HStack(spacing: 0) {
+            if session.showingUnmatched {
+                UnmatchedView(session: session)
+            } else {
                 ProjectCanvas(session: session)
-                ProjectRail(session: session)
+            }
+            if session.detailSelection != nil {
+                Rectangle().fill(Palette.line).frame(width: 1)
+                DetailsPane(session: session)
                     .frame(width: Palette.railWidth)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Palette.desk)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.desk)
     }
 }
 
@@ -72,36 +80,27 @@ struct SidebarView: View {
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
-                    session.shell.showConnections = true
+                    session.beginNewProject()
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.8))
                 }
                 .buttonStyle(.plain)
-                .help("Track repo")
+                .help("New project")
+                .accessibilityLabel("New project")
             }
             .padding(.horizontal, 14)
             .padding(.top, 16)
             .padding(.bottom, 10)
 
-            Button {
-                session.selectUnmatched()
-            } label: {
-                HStack {
-                    Text("Unmatched")
-                        .font(.relayUI(13, weight: session.showingUnmatched ? .medium : .regular))
-                    Spacer()
-                    Text("\(session.unmatchedItems.count)")
-                        .font(.relayUI(11))
-                        .foregroundStyle(.white.opacity(0.4))
-                }
-                .foregroundStyle(.white.opacity(session.showingUnmatched ? 1 : 0.82))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(session.showingUnmatched ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
+            sidebarRow(
+                title: "Unmatched",
+                count: session.unmatchedItems.count,
+                selected: session.showingUnmatched,
+                indent: false
+            ) { session.selectUnmatched() }
+            .accessibilityLabel("Unmatched, \(session.unmatchedItems.count)")
             .padding(.horizontal, 8)
 
             HStack {
@@ -110,7 +109,7 @@ struct SidebarView: View {
                     .foregroundStyle(.white.opacity(0.38))
                     .textCase(.uppercase)
                 Spacer()
-                Text("\(session.projects.count)")
+                Text("\(session.userProjects.count)")
                     .font(.relayUI(11))
                     .foregroundStyle(.white.opacity(0.35))
             }
@@ -122,43 +121,54 @@ struct SidebarView: View {
                 .textFieldStyle(.plain)
                 .font(.relayUI(12))
                 .foregroundStyle(.white)
-                .padding(8)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
                 .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
 
             ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(session.filteredProjects) { project in
-                        Button {
-                            session.select(projectId: project.id)
-                        } label: {
-                            HStack(spacing: 8) {
-                                StatusBead(live: !project.stale && project.lastRefresh != nil)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(project.title)
-                                        .font(.relayUI(13, weight: session.selectedProjectId == project.id ? .medium : .regular))
-                                        .foregroundStyle(.white.opacity(0.9))
-                                        .lineLimit(1)
-                                    if project.hostname != "github.com" {
-                                        Text(project.hostname)
-                                            .font(.relayUI(11))
-                                            .foregroundStyle(.white.opacity(0.4))
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                Text("\(session.openTaskCount(for: project.id))")
-                                    .font(.relayMono(11))
-                                    .foregroundStyle(.white.opacity(0.4))
-                            }
+                VStack(alignment: .leading, spacing: 8) {
+                    if session.filteredUserProjects.isEmpty {
+                        Text("No projects yet.")
+                            .font(.relayUI(12))
+                            .foregroundStyle(.white.opacity(0.4))
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(
-                                session.selectedProjectId == project.id ? Color.white.opacity(0.12) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
+                            .padding(.top, 6)
+                    }
+                    ForEach(session.filteredUserProjects) { group in
+                        VStack(alignment: .leading, spacing: 1) {
+                            sidebarRow(
+                                title: group.name,
+                                count: group.repoIds.count,
+                                selected: session.selectedUserProjectId == group.id && session.selectedProjectId == nil,
+                                indent: false,
+                                emphasized: true
+                            ) { session.selectUserProject(id: group.id) }
+                            .contextMenu {
+                                Button("Add repo") { session.beginAddRepo(projectId: group.id) }
+                                Button("Remove project", role: .destructive) { session.removeProject(id: group.id) }
+                            }
+                            .accessibilityLabel(group.name)
+
+                            ForEach(group.repoIds, id: \.self) { repoId in
+                                if let repo = session.repo(for: repoId) {
+                                    sidebarRow(
+                                        title: repo.repo,
+                                        count: session.openTaskCount(for: repo.id),
+                                        selected: session.selectedProjectId == repo.id,
+                                        indent: true,
+                                        live: !repo.stale && repo.lastRefresh != nil
+                                    ) { session.select(projectId: repo.id) }
+                                    .contextMenu {
+                                        Button("Remove repo", role: .destructive) {
+                                            session.removeRepo(projectId: group.id, repoId: repo.id)
+                                        }
+                                    }
+                                    .accessibilityLabel("\(repo.repo), \(repo.title), \(session.openTaskCount(for: repo.id))")
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -173,6 +183,37 @@ struct SidebarView: View {
         .background(Palette.sidebar)
         .environment(\.colorScheme, .dark)
     }
+
+    private func sidebarRow(
+        title: String,
+        count: Int,
+        selected: Bool,
+        indent: Bool,
+        emphasized: Bool = false,
+        live: Bool? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            if let live {
+                StatusBead(live: live)
+            }
+            Text(indent ? "#\(title)" : title)
+                .font(.relayUI(13, weight: selected || emphasized ? .medium : .regular))
+                .foregroundStyle(.white.opacity(selected ? 1 : 0.82))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(count)")
+                .font(.relayUI(11))
+                .foregroundStyle(.white.opacity(0.4))
+        }
+        .padding(.horizontal, 10)
+        .padding(.leading, indent ? 10 : 0)
+        .padding(.vertical, 4)
+        .background(selected ? Palette.filament.opacity(0.42) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+        .accessibilityAddTraits(.isButton)
+    }
 }
 
 struct MainHeader: View {
@@ -180,103 +221,619 @@ struct MainHeader: View {
     @Binding var appearance: AppearanceChoice
 
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(headerTitle)
-                    .font(.relayUI(13, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                Text(headerSubtitle)
-                    .font(.relayUI(11))
-                    .foregroundStyle(Palette.mute)
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headerTitle)
+                        .font(.relayUI(18, weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                    Text(headerSubtitle)
+                        .font(.relayUI(12))
+                        .foregroundStyle(Palette.mute)
+                        .lineLimit(1)
+                }
+                Spacer()
+                AppearanceMenu(appearance: $appearance)
+                HeaderAction(title: "Connections") { session.shell.showConnections = true }
+                HeaderAction(title: "Refresh") { session.refresh() }
+                if session.showingProjectOverview, let projectId = session.selectedUserProjectId {
+                    HeaderAction(title: "Add repo") { session.beginAddRepo(projectId: projectId) }
+                }
+                if session.selectedProject != nil || session.showingProjectOverview {
+                    if session.workspaceTab == .notes {
+                        HeaderAction(title: "New note", accent: true) { session.beginNewNote() }
+                    } else if session.workspaceTab == .secrets {
+                        HeaderAction(title: "Add secret", accent: true) { session.beginAddSecret() }
+                    } else {
+                        HeaderAction(title: "New task", accent: true) { session.beginNewTask() }
+                    }
+                } else {
+                    HeaderAction(title: "New project", accent: true) { session.beginNewProject() }
+                }
             }
-            Spacer()
-            AppearanceMenu(appearance: $appearance)
-            Button("Connections") { session.shell.showConnections = true }
-                .buttonStyle(StampButton(kind: .ghost))
-            Button("Refresh") { session.refresh() }
-                .buttonStyle(StampButton(kind: .ghost))
-            if session.selectedProject != nil {
-                Button("New task") { session.addTask() }
-                    .buttonStyle(StampButton(kind: .accent))
-            } else {
-                Button("Track repo") { session.refresh() }
-                    .buttonStyle(StampButton(kind: .accent))
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, showsTabs ? 0 : 8)
+
+            if showsTabs {
+                HStack(spacing: 0) {
+                    ForEach(WorkspaceTab.allCases) { tab in
+                        ChannelTab(title: tab.label, selected: session.workspaceTab == tab) {
+                            session.selectTab(tab)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: Palette.headerHeight)
         .background(Palette.desk)
+    }
+
+    private var showsTabs: Bool {
+        !session.showingUnmatched && (session.selectedProject != nil || session.showingProjectOverview)
     }
 
     private var headerTitle: String {
         if session.showingUnmatched { return "Unmatched" }
-        return session.selectedProject?.title ?? "Projects"
+        if let project = session.selectedProject { return project.title }
+        return session.selectedUserProject?.name ?? "Projects"
     }
 
     private var headerSubtitle: String {
         if session.showingUnmatched { return "Items with no project yet" }
-        return session.selectedProject?.primaryPath ?? session.scanNote
+        if let project = session.selectedProject { return project.primaryPath ?? session.scanNote }
+        if let userProject = session.selectedUserProject {
+            let count = userProject.repoIds.count
+            return count == 1 ? "1 repo" : "\(count) repos"
+        }
+        return session.scanNote
     }
 }
 
 struct ProjectCanvas: View {
     @Bindable var session: HarborSession
+    @FocusState private var taskFieldFocused: Bool
+    @FocusState private var noteTitleFocused: Bool
+    @State private var noteEditorController = NoteEditorController()
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if let project = session.selectedProject {
-                    tasksCard
-                    worktreesCard(project)
-                    pullsCard(project)
-                    branchesCard(project)
-                    localCard(project)
-                    messagesCard
-                } else {
-                    emptyCards
+        Group {
+            if session.workspaceTab == .notes, session.selectedProject != nil || session.showingProjectOverview {
+                notesTab
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if session.selectedProject != nil || session.showingProjectOverview {
+                            tabBody
+                        } else {
+                            emptyState
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .onChange(of: session.noteTitleFocus) { _, _ in
+            noteTitleFocused = true
+        }
+    }
+
+    @ViewBuilder
+    private var tabBody: some View {
+        switch session.workspaceTab {
+        case .overview:
+            overviewTab
+        case .tasks:
+            tasksTab
+        case .notes:
+            notesTab
+        case .secrets:
+            secretsTab
+        case .files:
+            filesTab
+        case .git:
+            gitTab
+        case .ai:
+            aiTab
+        }
+    }
+
+    @ViewBuilder
+    private var overviewTab: some View {
+        if let project = session.selectedProject {
+            repoOverview(project)
+        } else if let userProject = session.selectedUserProject {
+            projectOverview(userProject)
+        }
+    }
+
+    @ViewBuilder
+    private var filesTab: some View {
+        slackChannelsList
+        assetsList
+    }
+
+    @ViewBuilder
+    private var gitTab: some View {
+        if let project = session.selectedProject {
+            pullsList(project)
+            worktreesList(project)
+            branchesList(project)
+        } else if let userProject = session.selectedUserProject {
+            projectGitTab(userProject)
+        }
+    }
+
+    @ViewBuilder
+    private var aiTab: some View {
+        if session.selectedProject != nil {
+            sessionsList
+            skillsList
+        } else {
+            projectSessionsList
+            projectSkillsList
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Select a project")
+                .font(.relayDisplay(22, weight: .medium))
+                .foregroundStyle(Palette.ink)
+            Text("Projects stay in the sidebar. Open one to land on Overview.")
+                .font(.relayUI(13))
+                .foregroundStyle(Palette.mute)
+        }
+        .padding(.top, 12)
+    }
+
+    private var tasksTab: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Tasks", note: session.tasks.isEmpty ? "None" : "\(session.tasks.count)")
+            HStack(spacing: 8) {
+                composerField("New task", text: $session.newTaskTitle)
+                    .focused($taskFieldFocused)
+                    .onSubmit { session.addTask() }
+                Button("Add") { session.addTask() }
+                    .buttonStyle(ListAction())
+            }
+            .onChange(of: session.taskComposerFocus) { _, _ in
+                taskFieldFocused = true
+            }
+            if session.tasks.isEmpty {
+                emptyNote("No tasks yet.")
+            }
+            ForEach(session.tasks) { task in
+                HStack(spacing: 10) {
+                    Button {
+                        session.toggle(task)
+                    } label: {
+                        Image(systemName: task.status == .done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(task.status == .done ? Palette.okInk : Palette.mute)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(task.status == .done ? "Mark \(task.title) open" : "Mark \(task.title) done")
+                    Button {
+                        session.detailSelection = .task(task.id)
+                    } label: {
+                        Text(task.title)
+                            .font(.relayUI(13))
+                            .foregroundStyle(Palette.ink)
+                            .strikethrough(task.status == .done)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(rowFill(session.detailSelection == .task(task.id)))
+                .contextMenu {
+                    Button("Details") { session.detailSelection = .task(task.id) }
+                    Button(task.status == .done ? "Mark open" : "Mark done") { session.toggle(task) }
+                    Button("Delete", role: .destructive) { session.removeTask(task) }
                 }
             }
         }
     }
 
-    private var tasksCard: some View {
-        WorkspaceCard(title: "Tasks", subtitle: "Open tasks stay on this project.", symbol: "checklist") {
-            HStack {
-                TextField("New task", text: $session.newTaskTitle)
-                    .textFieldStyle(.plain)
-                    .font(.relayUI(13))
-                    .padding(8)
-                    .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Button("Add") { session.addTask() }
-                    .buttonStyle(StampButton(kind: .ghost))
+    private var notesTab: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Notes")
+                        .font(.relayUI(13, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                    Text(session.projectNotes.isEmpty ? "None" : "\(session.projectNotes.count)")
+                        .font(.relayUI(12))
+                        .foregroundStyle(Palette.mute)
+                    Spacer()
+                    Button("New note") { session.createNote() }
+                        .buttonStyle(ListAction())
+                }
+                .padding(.horizontal, 8)
+                if session.projectNotes.isEmpty {
+                    emptyNote("No notes yet.")
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(session.projectNotes) { note in
+                            Button {
+                                session.selectNote(note.id)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(note.displayTitle)
+                                        .font(.relayUI(13, weight: .medium))
+                                        .foregroundStyle(Palette.ink)
+                                        .lineLimit(1)
+                                    Text(note.preview)
+                                        .font(.relayUI(11))
+                                        .foregroundStyle(Palette.mute)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(rowFill(session.selectedNoteId == note.id))
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Delete", role: .destructive) {
+                                    session.selectNote(note.id)
+                                    session.deleteSelectedNote()
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if session.tasks.isEmpty {
-                Text("No tasks yet.")
-                    .font(.relayUI(12))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
+            .frame(width: 240)
+            .frame(maxHeight: .infinity, alignment: .top)
+            Rectangle().fill(Palette.line).frame(width: 1)
+            noteEditor
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.desk)
+    }
+
+    @ViewBuilder
+    private var noteEditor: some View {
+        if session.selectedNoteId != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Title", text: $session.noteTitleDraft)
+                    .textFieldStyle(.plain)
+                    .font(.relayUI(22, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .focused($noteTitleFocused)
+                    .onChange(of: session.noteTitleDraft) { _, _ in
+                        session.scheduleNoteSave()
+                    }
+                noteFormatBar
+                NoteRichTextEditor(
+                    noteId: session.selectedNoteId,
+                    projectId: session.selectedUserProjectId,
+                    epoch: session.noteEditorEpoch,
+                    controller: noteEditorController,
+                    rtf: $session.noteBodyRTF,
+                    plain: $session.noteBodyDraft,
+                    onChange: { session.scheduleNoteSave() }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack {
+                    Spacer()
+                    Button("Delete") { session.deleteSelectedNote() }
+                        .buttonStyle(ListAction())
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Select a note")
+                    .font(.relayUI(15, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                Text("Create a note to start writing.")
+                    .font(.relayUI(13))
                     .foregroundStyle(Palette.mute)
             }
-            ForEach(session.tasks) { task in
-                Button {
-                    session.toggle(task)
-                } label: {
-                    HStack {
-                        Image(systemName: task.status == .done ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(task.status == .done ? Palette.okInk : Palette.mute)
-                        Text(task.title)
-                            .font(.relayUI(13))
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var noteFormatBar: some View {
+        HStack(spacing: 6) {
+            formatButton("Bold", command: .bold)
+            formatButton("Italic", command: .italic)
+            formatButton("Underline", command: .underline)
+            formatButton("Title", command: .title)
+            formatButton("Heading", command: .heading)
+            formatButton("Body", command: .body)
+            formatButton("List", command: .bullet)
+            formatButton("Numbers", command: .numbered)
+            formatButton("Check", command: .checklist)
+            formatButton("Link", command: .link)
+            Spacer()
+        }
+    }
+
+    private func formatButton(_ title: String, command: NoteFormatCommand) -> some View {
+        Button(title) { noteEditorController.apply(command) }
+            .buttonStyle(ListAction())
+    }
+
+    private var secretsTab: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Secrets", note: session.projectSecrets.isEmpty ? "None" : "\(session.projectSecrets.count)")
+            composerField("Name", text: $session.newSecretName)
+            HStack(spacing: 8) {
+                Button("String") { session.newSecretKind = .string }
+                    .buttonStyle(ListAction(accent: session.newSecretKind == .string))
+                Button("File") { session.newSecretKind = .file }
+                    .buttonStyle(ListAction(accent: session.newSecretKind == .file))
+                Spacer()
+            }
+            if session.newSecretKind == .string {
+                SecureField("Value", text: $session.newSecretValue)
+                    .textFieldStyle(.plain)
+                    .font(.relayUI(13))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Palette.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Palette.line, lineWidth: 1)
+                    )
+            } else {
+                HStack(spacing: 8) {
+                    Text(session.newSecretFileURL?.lastPathComponent ?? "No file chosen")
+                        .font(.relayUI(12))
+                        .foregroundStyle(Palette.mute)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Choose file") { session.chooseSecretFile() }
+                        .buttonStyle(ListAction())
+                }
+            }
+            HStack {
+                Button("Add") { session.addProjectSecret() }
+                    .buttonStyle(ListAction(accent: true))
+                Spacer()
+            }
+            if !session.secretNote.isEmpty {
+                emptyNote(session.secretNote)
+            }
+            if session.projectSecrets.isEmpty {
+                emptyNote("No secrets yet.")
+            }
+            ForEach(session.projectSecrets) { secret in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: secret.kind == .file ? "doc" : "key")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.mute)
+                            .frame(width: 16)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(secret.name)
+                                .font(.relayUI(13, weight: .medium))
+                                .foregroundStyle(Palette.ink)
+                            Text(secret.kind == .file ? (secret.fileName ?? "File") : "String")
+                                .font(.relayUI(11))
+                                .foregroundStyle(Palette.mute)
+                        }
+                        Spacer()
+                        if secret.kind == .string {
+                            Button(session.revealedSecretId == secret.id ? "Hide" : "Reveal") {
+                                session.toggleReveal(secret)
+                            }
+                            .buttonStyle(ListAction())
+                        }
+                        Button("Copy") { session.copySecret(secret) }
+                            .buttonStyle(ListAction())
+                        Button("Delete") { session.removeProjectSecret(secret) }
+                            .buttonStyle(ListAction())
+                    }
+                    if let value = session.revealedValue(for: secret) {
+                        Text(value)
+                            .font(.relayMono(12))
                             .foregroundStyle(Palette.ink)
-                            .strikethrough(task.status == .done)
+                            .textSelection(.enabled)
+                            .padding(.leading, 26)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private var slackChannelsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Slack channels", note: session.projectSlackChannels.isEmpty ? "None" : "\(session.projectSlackChannels.count)")
+            if session.projectSlackChannels.isEmpty {
+                emptyNote("No Slack channels linked yet.")
+            }
+            ForEach(session.projectSlackChannels) { channel in
+                HStack(spacing: 10) {
+                    Text("#\(channel.channelName.trimmingCharacters(in: CharacterSet(charactersIn: "#")))")
+                        .font(.relayUI(13, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                    Text(channel.workspaceName)
+                        .font(.relayUI(12))
+                        .foregroundStyle(Palette.mute)
+                    Spacer()
+                    Button("Unlink") { session.unlinkSlackChannel(channel) }
+                        .buttonStyle(ListAction())
+                        .accessibilityLabel("Unlink \(channel.channelName)")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            HStack {
+                Button("Load channels") { session.loadSlackChannelsForLinking() }
+                    .buttonStyle(ListAction())
+                    .disabled(session.isSlackBusy)
+                if !session.availableSlackChannels.isEmpty {
+                    Picker("Channel", selection: $session.selectedSlackChannelId) {
+                        ForEach(session.availableSlackChannels) { channel in
+                            Text("\(channel.workspaceName) \(channel.channelName)").tag(channel.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    Button("Link channel") { session.linkSelectedSlackChannel() }
+                        .buttonStyle(ListAction())
+                        .disabled(session.isSlackBusy)
+                }
+                Button("Import files and links") { session.importLinkedSlackAssets() }
+                    .buttonStyle(ListAction(accent: true))
+                    .disabled(session.isSlackBusy || session.projectSlackChannels.isEmpty)
+            }
+            if !session.slackLinkNote.isEmpty {
+                emptyNote(session.slackLinkNote)
+            }
+        }
+    }
+
+    private var assetsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Files and links", note: session.projectAssets.isEmpty ? "None" : "\(session.projectAssets.count)")
+            composerField("Title", text: $session.newAssetTitle)
+            HStack(spacing: 8) {
+                composerField("URL or file path", text: $session.newAssetTarget, mono: true)
+                Button("Add") { session.addProjectAsset() }
+                    .buttonStyle(ListAction())
+            }
+            if session.projectAssets.isEmpty {
+                emptyNote("No related assets or links yet.")
+            }
+            ForEach(session.projectAssets) { asset in
+                Button {
+                    session.detailSelection = .asset(asset.id)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: assetKind(asset) == "LINK" ? "link" : "doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.mute)
+                            .frame(width: 16)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(asset.title)
+                                .font(.relayUI(13, weight: .medium))
+                                .foregroundStyle(Palette.ink)
+                            if let subtitle = assetSubtitle(asset) {
+                                Text(subtitle)
+                                    .font(.relayUI(11))
+                                    .foregroundStyle(Palette.mute)
+                                    .lineLimit(1)
+                            }
+                        }
                         Spacer()
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(rowFill(session.detailSelection == .asset(asset.id)))
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
-    private func localCard(_ project: TrackedProject) -> some View {
-        WorkspaceCard(title: "Local and origin", subtitle: project.originURL, symbol: "externaldrive") {
+    private func assetKind(_ asset: ProjectAsset) -> String {
+        let raw = asset.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased() else { return "FILE" }
+        return scheme == "http" || scheme == "https" ? "LINK" : "FILE"
+    }
+
+    private func assetSubtitle(_ asset: ProjectAsset) -> String? {
+        if let channelName = asset.channelName, !channelName.isEmpty {
+            return channelName.hasPrefix("#") ? channelName : "#\(channelName)"
+        }
+        return nil
+    }
+
+    private var sessionsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("AI sessions", note: session.aiSessions.isEmpty ? "None" : "\(session.aiSessions.count)")
+            if session.aiSessions.isEmpty {
+                emptyNote("No sessions for this repo.")
+            }
+            ForEach(session.aiSessions.prefix(12)) { item in
+                selectableRow(
+                    mark: item.tool.label,
+                    title: item.title,
+                    note: URL(fileURLWithPath: item.folder).lastPathComponent,
+                    selected: session.detailSelection == .session(item.id)
+                ) {
+                    session.detailSelection = .session(item.id)
+                }
+            }
+        }
+    }
+
+    private var skillsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Skills", note: session.aiSkills.isEmpty ? "None" : "\(session.aiSkills.count)")
+            if session.aiSkills.isEmpty {
+                emptyNote("No skills found.")
+            }
+            ForEach(Array(session.aiSkills.prefix(16))) { skill in
+                selectableRow(
+                    mark: skill.tool.label,
+                    title: skill.name,
+                    note: skill.scope == "global" ? "global" : "repo",
+                    selected: session.detailSelection == .skill(skill.id)
+                ) {
+                    session.detailSelection = .skill(skill.id)
+                }
+            }
+        }
+    }
+
+    private var projectSessionsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("AI sessions", note: session.projectAISessions.isEmpty ? "None" : "\(session.projectAISessions.count)")
+            if session.projectAISessions.isEmpty {
+                emptyNote("No sessions for this project.")
+            }
+            ForEach(session.projectAISessions.prefix(16)) { item in
+                selectableRow(
+                    mark: item.session.tool.label,
+                    title: item.session.title,
+                    note: item.repoTitle,
+                    selected: session.detailSelection == .session(item.id)
+                ) {
+                    session.detailSelection = .session(item.id)
+                }
+            }
+        }
+    }
+
+    private var projectSkillsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Skills", note: session.projectAISkills.isEmpty ? "None" : "\(session.projectAISkills.count)")
+            if session.projectAISkills.isEmpty {
+                emptyNote("No skills found.")
+            }
+            ForEach(Array(session.projectAISkills.prefix(16))) { item in
+                selectableRow(
+                    mark: item.skill.tool.label,
+                    title: item.skill.name,
+                    note: item.repoTitle,
+                    selected: session.detailSelection == .skill(item.id)
+                ) {
+                    session.detailSelection = .skill(item.id)
+                }
+            }
+        }
+    }
+
+    private func repoFacts(_ project: TrackedProject) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Local and origin", note: project.currentBranch ?? "—")
             fact("Checkout", project.primaryPath ?? "—")
             fact("Branch", project.currentBranch ?? "—")
             fact("Default", project.defaultBranch ?? "—")
@@ -285,14 +842,13 @@ struct ProjectCanvas: View {
         }
     }
 
-    private func worktreesCard(_ project: TrackedProject) -> some View {
-        WorkspaceCard(title: "Worktrees", subtitle: "\(project.worktrees.count) checkouts", symbol: "square.split.2x1") {
+    private func worktreesList(_ project: TrackedProject) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Worktrees", note: project.worktrees.isEmpty ? "None" : "\(project.worktrees.count)")
             if project.worktrees.isEmpty {
-                Text("No worktrees loaded yet.")
-                    .font(.relayUI(12))
-                    .foregroundStyle(Palette.mute)
+                emptyNote("No worktrees loaded yet.")
             }
-            ForEach(project.worktrees.prefix(6)) { tree in
+            ForEach(project.worktrees.prefix(8)) { tree in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tree.branch ?? tree.head)
                         .font(.relayMono(12))
@@ -302,83 +858,399 @@ struct ProjectCanvas: View {
                         .foregroundStyle(Palette.mute)
                         .lineLimit(1)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
         }
     }
 
-    private func pullsCard(_ project: TrackedProject) -> some View {
-        WorkspaceCard(title: "Pull requests", subtitle: project.statusNote ?? "\(project.pullRequests.count) open", symbol: "arrow.triangle.pull") {
+    private func pullsList(_ project: TrackedProject) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Pull requests", note: project.statusNote ?? (project.pullRequests.isEmpty ? "None" : "\(project.pullRequests.count) open"))
             if project.pullRequests.isEmpty {
-                Text(project.statusNote ?? "No open pull requests.")
-                    .font(.relayUI(12))
-                    .foregroundStyle(Palette.mute)
+                emptyNote(project.statusNote ?? "No open pull requests.")
             }
-            ForEach(project.pullRequests.prefix(6)) { pr in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("#\(pr.number)  \(pr.title)")
-                        .font(.relayUI(13))
-                        .foregroundStyle(Palette.ink)
-                    Text("\(pr.headRefName) → \(pr.baseRefName)")
-                        .font(.relayMono(11))
-                        .foregroundStyle(Palette.mute)
+            ForEach(project.pullRequests.prefix(12)) { pr in
+                Button {
+                    session.detailSelection = .pull(repoId: project.id, number: pr.number)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("#\(pr.number)  \(pr.title)")
+                            .font(.relayUI(13))
+                            .foregroundStyle(Palette.ink)
+                        Text("\(pr.headRefName) → \(pr.baseRefName)")
+                            .font(.relayMono(11))
+                            .foregroundStyle(Palette.mute)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(rowFill(session.detailSelection == .pull(repoId: project.id, number: pr.number)))
                 }
+                .buttonStyle(.plain)
             }
         }
     }
 
-    private func branchesCard(_ project: TrackedProject) -> some View {
-        WorkspaceCard(title: "Recent branches", subtitle: "Local and origin, newest first", symbol: "arrow.triangle.branch") {
-            Text("Local")
-                .font(.relayStamp())
-                .foregroundStyle(Palette.circuit)
-                .textCase(.uppercase)
-            ForEach(project.localBranches.prefix(5)) { branch in
+    private func branchesList(_ project: TrackedProject) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Recent branches", note: "\(project.localBranches.count + project.originBranches.count)")
+            emptyNote("Local")
+            ForEach(project.localBranches.prefix(8)) { branch in
                 Text(branch.name)
                     .font(.relayMono(12))
                     .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
             }
-            Text("Origin")
-                .font(.relayStamp())
-                .foregroundStyle(Palette.circuit)
-                .textCase(.uppercase)
-                .padding(.top, 6)
-            ForEach(project.originBranches.prefix(5)) { branch in
+            emptyNote("Origin")
+            ForEach(project.originBranches.prefix(8)) { branch in
                 Text(branch.name)
                     .font(.relayMono(12))
                     .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
             }
         }
     }
 
-    private var messagesCard: some View {
-        WorkspaceCard(title: "Messages", subtitle: "Mail, Slack, and Teams matched to this project", symbol: "tray") {
+    private var messagesList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Messages", note: session.matchedItems.isEmpty ? "None" : "\(session.matchedItems.count)")
             if session.matchedItems.isEmpty {
-                Text(ChannelHook.emptyState)
-                    .font(.relayUI(12))
-                    .foregroundStyle(Palette.mute)
+                emptyNote(ChannelHook.emptyState)
             }
             ForEach(session.matchedItems.prefix(20)) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(item.source.rawValue.uppercased())  \(item.author)")
-                        .font(.relayStamp())
-                        .foregroundStyle(Palette.circuit)
+                    Text("\(item.source.rawValue.capitalized)  ·  \(item.author)")
+                        .font(.relayUI(11))
+                        .foregroundStyle(Palette.mute)
                     Text(item.title)
                         .font(.relayUI(13))
                         .foregroundStyle(Palette.ink)
                     Button("Make task") { session.makeTask(from: item) }
-                        .buttonStyle(StampButton(kind: .ghost))
+                        .buttonStyle(ListAction())
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func projectOverview(_ userProject: UserProject) -> some View {
+        let repos = session.repos(in: userProject)
+        let openTasks = session.tasks.filter { $0.status == .open }
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                overviewHeader("Repos", note: repos.isEmpty ? "No repos yet." : "\(repos.count)", tab: nil)
+                if repos.isEmpty {
+                    emptyNote("Add a local checkout to see pull requests, branches, and worktrees.")
+                }
+                ForEach(repos) { repo in
+                    repoRow(repo)
+                }
+            }
+            overviewTasks(openTasks)
+            overviewFiles
+            overviewPulls(repos)
+            overviewNotes
+            overviewSecrets
+        }
+    }
+
+    @ViewBuilder
+    private func repoOverview(_ project: TrackedProject) -> some View {
+        let openTasks = session.tasks.filter { $0.status == .open }
+        VStack(alignment: .leading, spacing: 16) {
+            repoFacts(project)
+            overviewTasks(openTasks)
+            overviewFiles
+            overviewNotes
+            overviewSecrets
+            messagesList
+        }
+    }
+
+    private func repoRow(_ repo: TrackedProject) -> some View {
+        Button {
+            session.select(projectId: repo.id)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                StatusBead(live: !repo.stale && repo.lastRefresh != nil)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(repo.title)
+                        .font(.relayUI(13, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                    Text(repo.primaryPath ?? repo.originURL)
+                        .font(.relayUI(11))
+                        .foregroundStyle(Palette.mute)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(repo.currentBranch ?? "—")
+                    .font(.relayMono(11))
+                    .foregroundStyle(Palette.mute)
+                Text(repo.statusNote ?? "\(repo.pullRequests.count) PRs")
+                    .font(.relayUI(11))
+                    .foregroundStyle(Palette.mute)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(rowFill(session.detailSelection == .repo(repo.id)))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open repo") { session.select(projectId: repo.id) }
+            Button("Details") { session.detailSelection = .repo(repo.id) }
+        }
+    }
+
+    private func overviewTasks(_ openTasks: [ProjectTask]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            overviewHeader("Open tasks", note: openTasks.isEmpty ? "None" : "\(openTasks.count)", tab: .tasks)
+            ForEach(openTasks.prefix(6)) { task in
+                Button {
+                    session.detailSelection = .task(task.id)
+                } label: {
+                    Text(task.title)
+                        .font(.relayUI(13))
+                        .foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(rowFill(session.detailSelection == .task(task.id)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var overviewFiles: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            overviewHeader("Recent files", note: session.projectAssets.isEmpty ? "None" : "\(session.projectAssets.count)", tab: .files)
+            ForEach(session.projectAssets.prefix(8)) { asset in
+                Button {
+                    session.detailSelection = .asset(asset.id)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: assetKind(asset) == "LINK" ? "link" : "doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.mute)
+                            .frame(width: 16)
+                        Text(asset.title)
+                            .font(.relayUI(13))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(rowFill(session.detailSelection == .asset(asset.id)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var overviewNotes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            overviewHeader("Notes", note: session.projectNotes.isEmpty ? "None" : "\(session.projectNotes.count)", tab: .notes)
+            if session.projectNotes.isEmpty {
+                emptyNote("No notes yet.")
+            }
+            ForEach(session.projectNotes.prefix(6)) { note in
+                Button {
+                    session.openNote(note)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(note.displayTitle)
+                            .font(.relayUI(13))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        Text(note.preview)
+                            .font(.relayUI(11))
+                            .foregroundStyle(Palette.mute)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func overviewPulls(_ repos: [TrackedProject]) -> some View {
+        let pulls = repos.flatMap { repo in repo.pullRequests.map { (repo, $0) } }
+        return VStack(alignment: .leading, spacing: 4) {
+            overviewHeader("Pull requests", note: pulls.isEmpty ? "None" : "\(pulls.count) open", tab: .git)
+            ForEach(pulls.prefix(6), id: \.1.number) { repo, pull in
+                Button {
+                    session.detailSelection = .pull(repoId: repo.id, number: pull.number)
+                } label: {
+                    Text("#\(pull.number)  \(pull.title)")
+                        .font(.relayUI(13))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(rowFill(session.detailSelection == .pull(repoId: repo.id, number: pull.number)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var overviewSecrets: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            overviewHeader("Secrets", note: session.projectSecrets.isEmpty ? "None" : "\(session.projectSecrets.count)", tab: .secrets)
+            if session.projectSecrets.isEmpty {
+                emptyNote("No secrets yet.")
+            }
+            ForEach(session.projectSecrets.prefix(6)) { secret in
+                Button {
+                    session.selectTab(.secrets)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: secret.kind == .file ? "doc" : "key")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.mute)
+                            .frame(width: 16)
+                        Text(secret.name)
+                            .font(.relayUI(13))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(secret.kind == .file ? "File" : "String")
+                            .font(.relayUI(11))
+                            .foregroundStyle(Palette.mute)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func overviewHeader(_ title: String, note: String, tab: WorkspaceTab?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.relayUI(13, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            if !note.isEmpty {
+                Text(note)
+                    .font(.relayUI(12))
+                    .foregroundStyle(Palette.mute)
+            }
+            Spacer()
+            if let tab {
+                Button("View all") { session.selectTab(tab) }
+                    .buttonStyle(.plain)
+                    .font(.relayUI(12))
+                    .foregroundStyle(Palette.filament)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func projectGitTab(_ userProject: UserProject) -> some View {
+        let repos = session.repos(in: userProject)
+        return VStack(alignment: .leading, spacing: 16) {
+            if repos.isEmpty {
+                sectionHeader("Git", note: "None")
+                emptyNote("Add a local checkout to see pull requests, branches, and worktrees.")
+            }
+            ForEach(repos) { repo in
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        session.select(projectId: repo.id)
+                    } label: {
+                        HStack {
+                            Text(repo.title)
+                                .font(.relayUI(13, weight: .semibold))
+                                .foregroundStyle(Palette.ink)
+                            Spacer()
+                            Text(repo.statusNote ?? "\(repo.pullRequests.count) open PRs")
+                                .font(.relayUI(11))
+                                .foregroundStyle(Palette.mute)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Open repo") { session.select(projectId: repo.id) }
+                        Button("Details") { session.detailSelection = .repo(repo.id) }
+                    }
+                    pullsList(repo)
+                    worktreesList(repo)
+                    branchesList(repo)
                 }
             }
         }
     }
 
-    private var emptyCards: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            WorkspaceCard(title: "Tasks", subtitle: "Select a project") { EmptyView() }
-            WorkspaceCard(title: "Worktrees", subtitle: "Select a project") { EmptyView() }
-            WorkspaceCard(title: "Pull requests", subtitle: "Select a project") { EmptyView() }
-            WorkspaceCard(title: "Recent branches", subtitle: "Select a project") { EmptyView() }
+    private func sectionHeader(_ title: String, note: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.relayUI(13, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            Text(note)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 8)
+    }
+
+    private func emptyNote(_ text: String) -> some View {
+        Text(text)
+            .font(.relayUI(12))
+            .foregroundStyle(Palette.mute)
+            .padding(.horizontal, 8)
+    }
+
+    private func composerField(_ placeholder: String, text: Binding<String>, mono: Bool = false) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(mono ? .relayMono(12) : .relayUI(13))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Palette.line, lineWidth: 1)
+            )
+    }
+
+    private func selectableRow(mark: String, title: String, note: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                    .font(.relayUI(13))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(note)
+                    .font(.relayUI(11))
+                    .foregroundStyle(Palette.mute)
+                    .lineLimit(1)
+                Text(mark)
+                    .font(.relayUI(11))
+                    .foregroundStyle(Palette.mute)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(rowFill(selected))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rowFill(_ selected: Bool) -> Color {
+        selected ? Palette.filament.opacity(0.08) : Color.clear
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
@@ -392,62 +1264,225 @@ struct ProjectCanvas: View {
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
     }
 }
 
-struct ProjectRail: View {
+struct DetailsPane: View {
     @Bindable var session: HarborSession
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let project = session.selectedProject {
-                    Text(project.title)
-                        .font(.relayDisplay(22, weight: .medium))
+                HStack {
+                    Text(detailHeading)
+                        .font(.relayUI(13, weight: .semibold))
                         .foregroundStyle(Palette.ink)
-                    Text(project.primaryPath ?? project.originURL)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Close") { session.detailSelection = nil }
+                        .buttonStyle(.plain)
                         .font(.relayUI(12))
                         .foregroundStyle(Palette.mute)
-                    if let branch = project.currentBranch {
-                        Text(branch)
-                            .font(.relayMono(12))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Palette.inset, in: Capsule())
-                    }
-                    HStack {
-                        StatusBead(live: project.usesSSH && session.probes.contains(where: { $0.reachable }))
-                        Text(project.account ?? "No GitHub account bound")
-                            .font(.relayUI(12))
-                            .foregroundStyle(Palette.mute)
-                    }
-                    Button("Refresh") { session.refreshSelected() }
-                        .buttonStyle(StampButton(kind: .ghost, expands: true))
-                    Button("Open on GitHub") {
-                        if let url = URL(string: "https://\(project.hostname)/\(project.owner)/\(project.repo)") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .buttonStyle(StampButton(kind: .ghost, expands: true))
-                    summary("Default branch", project.defaultBranch ?? "—")
-                    summary("Open PRs", "\(project.pullRequests.count)")
-                    summary("Worktrees", "\(project.worktrees.count)")
-                    summary("Open tasks", "\(session.tasks.filter { $0.status == .open }.count)")
-                    summary("Messages", "\(session.matchedItems.count)")
-                } else {
-                    Text("No project selected")
-                        .font(.relayDisplay(22, weight: .medium))
-                    Button("Track repo") { session.refresh() }
-                        .buttonStyle(StampButton(kind: .block))
                 }
+                detailBody
             }
             .padding(16)
         }
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: Palette.workspaceRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Palette.workspaceRadius, style: .continuous)
-                .strokeBorder(Palette.line, lineWidth: 1)
-        )
+        .background(Palette.panel)
+    }
+
+    private var detailHeading: String {
+        switch session.detailSelection {
+        case .repo(let id):
+            session.repo(for: id)?.title ?? "Details"
+        case .task(let id):
+            session.tasks.first(where: { $0.id == id })?.title ?? "Details"
+        case .asset(let id):
+            session.projectAssets.first(where: { $0.id == id })?.title ?? "Details"
+        case .pull(let repoId, let number):
+            if let pull = session.repo(for: repoId)?.pullRequests.first(where: { $0.number == number }) {
+                "#\(pull.number)  \(pull.title)"
+            } else {
+                "#\(number)"
+            }
+        case .session(let id):
+            session.aiSession(for: id)?.session.title ?? "Details"
+        case .skill(let id):
+            session.aiSkill(for: id)?.skill.name ?? "Details"
+        case .item(let id):
+            session.channelItem(for: id)?.title ?? "Details"
+        case nil:
+            "Details"
+        }
+    }
+
+    @ViewBuilder
+    private var detailBody: some View {
+        switch session.detailSelection {
+        case .repo(let id):
+            if let repo = session.repo(for: id) {
+                repoDetail(repo)
+            }
+        case .task(let id):
+            if let task = session.tasks.first(where: { $0.id == id }) {
+                taskDetail(task)
+            }
+        case .asset(let id):
+            if let asset = session.projectAssets.first(where: { $0.id == id }) {
+                assetDetail(asset)
+            }
+        case .pull(let repoId, let number):
+            if let repo = session.repo(for: repoId), let pull = repo.pullRequests.first(where: { $0.number == number }) {
+                pullDetail(pull, repo: repo)
+            }
+        case .session(let id):
+            if let match = session.aiSession(for: id) {
+                sessionDetail(match.session, note: match.note)
+            }
+        case .skill(let id):
+            if let match = session.aiSkill(for: id) {
+                skillDetail(match.skill, note: match.note)
+            }
+        case .item(let id):
+            if let item = session.channelItem(for: id) {
+                itemDetail(item)
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func repoDetail(_ project: TrackedProject) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(project.primaryPath ?? project.originURL)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            if let branch = project.currentBranch {
+                Text(branch)
+                    .font(.relayMono(12))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Palette.inset, in: Capsule())
+            }
+            summary("Default branch", project.defaultBranch ?? "—")
+            summary("Open PRs", "\(project.pullRequests.count)")
+            summary("Worktrees", "\(project.worktrees.count)")
+            Button("Open repo") { session.select(projectId: project.id) }
+                .buttonStyle(ListAction(expands: true))
+            Button("Open on GitHub") {
+                if let url = URL(string: "https://\(project.hostname)/\(project.owner)/\(project.repo)") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .buttonStyle(ListAction(expands: true))
+        }
+    }
+
+    private func taskDetail(_ task: ProjectTask) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(task.status == .done ? "Done" : "Open")
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            if !task.notes.isEmpty {
+                Text(task.notes)
+                    .font(.relayUI(13))
+                    .foregroundStyle(Palette.ink)
+            }
+            Button(task.status == .done ? "Mark open" : "Mark done") { session.toggle(task) }
+                .buttonStyle(ListAction(expands: true))
+            Button("Delete") { session.removeTask(task) }
+                .buttonStyle(ListAction(expands: true))
+        }
+    }
+
+    private func assetDetail(_ asset: ProjectAsset) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let channelName = asset.channelName, !channelName.isEmpty {
+                Text(channelName)
+                    .font(.relayUI(12))
+                    .foregroundStyle(Palette.mute)
+            }
+            Text(asset.target)
+                .font(.relayMono(12))
+                .foregroundStyle(Palette.ink)
+                .textSelection(.enabled)
+            Button("Open") { session.openProjectAsset(asset) }
+                .buttonStyle(ListAction(accent: true, expands: true))
+            Button("Remove") { session.removeProjectAsset(asset) }
+                .buttonStyle(ListAction(expands: true))
+        }
+    }
+
+    private func pullDetail(_ pull: PullRequestInfo, repo: TrackedProject) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(repo.title)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            Text("\(pull.headRefName) → \(pull.baseRefName)")
+                .font(.relayMono(12))
+                .foregroundStyle(Palette.ink)
+            Text(pull.author)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            Button("Open on GitHub") {
+                if let url = URL(string: pull.url) {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .buttonStyle(ListAction(expands: true))
+        }
+    }
+
+    private func sessionDetail(_ item: AISession, note: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(item.tool.label)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            Text(note)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            Text(item.folder)
+                .font(.relayMono(12))
+                .foregroundStyle(Palette.ink)
+                .textSelection(.enabled)
+            Button("Open folder") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: item.folder))
+            }
+            .buttonStyle(ListAction(expands: true))
+        }
+    }
+
+    private func skillDetail(_ skill: AISkill, note: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(skill.tool.label)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            summary("Scope", skill.scope)
+            Text(note)
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+        }
+    }
+
+    private func itemDetail(_ item: ChannelItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(item.source.rawValue.capitalized)  ·  \(item.author)")
+                .font(.relayUI(12))
+                .foregroundStyle(Palette.mute)
+            Text(item.bodyText)
+                .font(.relayUI(13))
+                .foregroundStyle(Palette.ink)
+            if let permalink = item.permalink, let url = URL(string: permalink) {
+                Button("Open") { NSWorkspace.shared.open(url) }
+                    .buttonStyle(ListAction(expands: true))
+            }
+            ForEach(session.projects.prefix(6)) { project in
+                Button(project.title) { session.assign(item, to: project.id) }
+                    .buttonStyle(ListAction(expands: true))
+            }
+        }
     }
 
     private func summary(_ label: String, _ value: String) -> some View {
@@ -468,31 +1503,89 @@ struct UnmatchedView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Unmatched")
-                    .font(.relayDisplay(24, weight: .medium))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Inbox")
+                        .font(.relayUI(13, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                    Text(session.unmatchedItems.isEmpty ? "None" : "\(session.unmatchedItems.count)")
+                        .font(.relayUI(12))
+                        .foregroundStyle(Palette.mute)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
                 if session.unmatchedItems.isEmpty {
                     Text("Nothing waiting for a project.")
-                        .font(.relayUI(13))
+                        .font(.relayUI(12))
                         .foregroundStyle(Palette.mute)
+                        .padding(.horizontal, 8)
                 }
                 ForEach(session.unmatchedItems) { item in
-                    WorkspaceCard(title: item.title, subtitle: item.author) {
-                        Text(String(item.bodyText.prefix(240)))
-                            .font(.relayUI(12))
-                            .foregroundStyle(Palette.mute)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            session.detailSelection = .item(item.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title)
+                                    .font(.relayUI(13, weight: .medium))
+                                    .foregroundStyle(Palette.ink)
+                                    .lineLimit(1)
+                                Text("\(item.source.rawValue.capitalized)  ·  \(item.author)")
+                                    .font(.relayUI(11))
+                                    .foregroundStyle(Palette.mute)
+                                Text(String(item.bodyText.prefix(160)))
+                                    .font(.relayUI(12))
+                                    .foregroundStyle(Palette.mute)
+                                    .lineLimit(2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
                         HStack {
                             ForEach(session.projects.prefix(6)) { project in
-                                Button(project.title) { session.assign(item, to: project.id) }
-                                    .buttonStyle(StampButton(kind: .tiny))
+                                Button(project.repo) { session.assign(item, to: project.id) }
+                                    .buttonStyle(ListAction())
                             }
                         }
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                    .background(session.detailSelection == .item(item.id) ? Palette.filament.opacity(0.08) : Color.clear)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.desk)
+    }
+}
+
+struct NewProjectSheet: View {
+    @Bindable var session: HarborSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("New project")
+                .font(.relayDisplay(22, weight: .medium))
+            Text("Name the project, then add one or more local checkouts.")
+                .font(.relayUI(13))
+                .foregroundStyle(Palette.mute)
+            TextField("Project name", text: $session.newProjectName)
+                .textFieldStyle(.plain)
+                .font(.relayUI(13))
+                .padding(8)
+                .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            HStack {
+                Button("Cancel") { session.showNewProject = false }
+                    .buttonStyle(StampButton(kind: .ghost))
+                Spacer()
+                Button("Create") { session.createProject() }
+                    .buttonStyle(StampButton(kind: .accent))
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
     }
 }
 

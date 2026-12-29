@@ -9,6 +9,7 @@ struct ChannelConnectState: Equatable, Sendable {
 struct ChannelStatusSnapshot: Equatable, Sendable {
     var mail: ChannelConnectState
     var slack: ChannelConnectState
+    var slackWorkspaces: [SlackWorkspace]
     var teams: ChannelConnectState
     var grok: ChannelConnectState
     var gmail: ChannelConnectState
@@ -19,52 +20,45 @@ enum ChannelStatus {
     static func snapshot() -> ChannelStatusSnapshot {
         let mailAccess = AppleMailIngestor.access()
         let gmailToken = ChannelSecrets.token(ChannelSecrets.gmailRefresh) ?? ChannelSecrets.token(ChannelSecrets.gmailAccess)
-        let slackToken = ChannelSecrets.token(ChannelSecrets.slack)
+        let slackWorkspaces = ChannelSecrets.slackWorkspaces()
+        let slackLegacy = ChannelSecrets.token(ChannelSecrets.slack)
+        let slackConnected = !slackWorkspaces.isEmpty || slackLegacy != nil
         let teamsToken = ChannelSecrets.token(ChannelSecrets.teamsRefresh) ?? ChannelSecrets.token(ChannelSecrets.teamsAccess)
         let grokKey = ChannelSecrets.token(ChannelSecrets.grok)
 
-        let mailConnected = mailAccess.readable || gmailToken != nil
-        let mailDetail: String
-        if mailAccess.readable && gmailToken != nil {
-            mailDetail = "Apple Mail is readable and Gmail is signed in."
-        } else if mailAccess.readable {
-            mailDetail = "Apple Mail store is readable. Gmail stays optional."
-        } else if gmailToken != nil {
-            mailDetail = "Gmail is signed in. \(mailAccess.detail)"
-        } else {
-            mailDetail = mailAccess.detail
-        }
-
         return ChannelStatusSnapshot(
             mail: ChannelConnectState(
-                connected: mailConnected,
-                title: mailConnected ? "Connected" : "Not signed in",
-                detail: mailDetail
+                connected: mailAccess.readable,
+                title: mailAccess.readable ? "Connected" : "Missing",
+                detail: mailAccess.readable
+                    ? "Apple Mail store is readable. Harbor reads downloaded messages and never sends."
+                    : mailAccess.detail
             ),
             slack: ChannelConnectState(
-                connected: slackToken != nil,
-                title: slackToken != nil ? "Connected" : "Not signed in",
-                detail: slackToken != nil
-                    ? "User token is in Keychain. Harbor reads conversations and does not post."
-                    : "Paste a Slack user token (xoxp-) so Harbor can read every conversation you can see."
+                connected: slackConnected,
+                title: slackConnected ? "Connected" : "Missing",
+                detail: slackConnected
+                    ? "User tokens are in Keychain. Harbor reads conversations and does not post."
+                    : "Open https://api.slack.com/apps. OAuth & Permissions is not in the Slack desktop app."
             ),
+            slackWorkspaces: slackWorkspaces,
             teams: ChannelConnectState(
                 connected: teamsToken != nil,
-                title: teamsToken != nil ? "Connected" : "Not signed in",
+                title: teamsToken != nil ? "Connected" : "Missing",
                 detail: teamsDetail(connected: teamsToken != nil)
             ),
             grok: ChannelConnectState(
                 connected: grokKey != nil,
-                title: grokKey != nil ? "Connected" : "Not signed in",
+                title: grokKey != nil ? "Connected" : "Missing",
                 detail: grokKey != nil
                     ? "API key is in Keychain. Matching uses grok-4.7 on unmatched or ambiguous items."
                     : "Paste a Grok Console API key. Harbor stores it in Keychain only."
             ),
             gmail: ChannelConnectState(
                 connected: gmailToken != nil,
-                title: gmailToken != nil ? "Connected" : "Not signed in",
+                title: gmailToken != nil ? "Connected" : "Missing",
                 detail: gmailToken != nil
-                    ? "Gmail refresh token is in Keychain."
+                    ? "Gmail refresh token is in Keychain. Harbor reads mail and never sends."
                     : "Add a Google installed-app client id, then sign in. Harbor never invents a client id."
             ),
             appleMailReadable: mailAccess.readable
