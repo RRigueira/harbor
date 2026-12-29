@@ -26,25 +26,26 @@ enum AppearanceChoice: String, CaseIterable, Identifiable {
 }
 
 enum Palette {
-    static let desk = Color(light: 0xFFFFFF, dark: 0x0A0A0A)
-    static let panel = Color(light: 0xFFFFFF, dark: 0x111111)
-    static let inset = Color(light: 0xF0F0F0, dark: 0x1A1A1A)
+    static let desk = Color(light: 0xFFFFFF, dark: 0x17131C)
+    static let panel = Color(light: 0xFFFFFF, dark: 0x221C2B)
+    static let inset = Color(light: 0xF2EFF6, dark: 0x2D2638)
     static let rail = Color(light: 0x000000, dark: 0xFFFFFF)
     static let railFace = Color(hex: 0x111111)
-    static let ink = Color(light: 0x000000, dark: 0xF5F5F5)
-    static let mute = Color(light: 0x000000, dark: 0xFFFFFF).opacity(0.55)
-    static let filament = Color(hex: 0x418ACA)
+    static let ink = Color(light: 0x1D1A22, dark: 0xF6F3FA)
+    static let mute = Color(light: 0x1D1A22, dark: 0xF6F3FA).opacity(0.6)
+    static let filament = Color(light: 0x6A55E0, dark: 0x9D8CFF)
     static let filamentOn = Color(light: 0xFFFFFF, dark: 0x0A0A0A)
     static let circuit = Color(light: 0x000000, dark: 0xFFFFFF).opacity(0.38)
     static let beadOff = Color(light: 0x000000, dark: 0xFFFFFF).opacity(0.28)
-    static let slip = Color(light: 0xF7F7F7, dark: 0x161616)
+    static let slip = Color(light: 0xF8F6FB, dark: 0x1F1A27)
     static let danger = Color(hex: 0xA86060)
     static let okChip = Color(light: 0xE8F0EA, dark: 0x1A2A1E)
     static let okInk = Color(hex: 0x3A845C)
     static let badChip = Color(light: 0xF3E8E8, dark: 0x2A1E1E)
-    static let line = Color(light: 0xE8E8E8, dark: 0x2A2A2A)
+    static let line = Color(light: 0xE9E4F0, dark: 0x342C41)
     static let band = Color(hex: 0x0A0A0A)
-    static let sidebar = Color(hex: 0x1A1D21)
+    static let sidebar = Color(hex: 0x261B33)
+    static let badge = Color(hex: 0xE8456B)
     static let cardRadius: CGFloat = 18
     static let workspaceRadius: CGFloat = 22
     static let rowRadius: CGFloat = 8
@@ -53,13 +54,47 @@ enum Palette {
     static let railWidth: CGFloat = 304
 }
 
+/// Each project has its own colour, so it is clear which one is open.
+struct ProjectTint: Equatable {
+    var color: Color
+    /// Text and symbols drawn on the colour.
+    var on = Color(hex: 0x1C1420)
+
+    static let all: [ProjectTint] = [0xFF7A59, 0x9D8CFF, 0x2EC4A0, 0xFFB443, 0xF573AC, 0x4FB8F2, 0xA3D65C, 0xF26D72]
+        .map { ProjectTint(color: Color(hex: $0)) }
+    static let neutral = all[1]
+
+    static func at(_ index: Int?) -> ProjectTint {
+        index.map { all[$0 % all.count] } ?? neutral
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var projectTint = ProjectTint.neutral
+}
+
+struct ProjectSquare: View {
+    var name: String
+    var tint: ProjectTint
+    var size: CGFloat
+
+    var body: some View {
+        Text(name.prefix(1).uppercased())
+            .font(.system(size: size * 0.52, weight: .bold, design: .rounded))
+            .foregroundStyle(tint.on)
+            .frame(width: size, height: size)
+            .background(tint.color, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 extension Font {
     static func relayUI(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .default)
     }
 
     static func relayDisplay(_ size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        .system(size: size, weight: weight, design: .default)
+        .system(size: size, weight: weight, design: .rounded)
     }
 
     static func relayMono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
@@ -72,6 +107,14 @@ extension Font {
 }
 
 extension View {
+    /// A filled block that groups one kind of thing on the overview.
+    func sectionCard() -> some View {
+        padding(.horizontal, 6)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     func panelCard() -> some View {
         background(Palette.panel, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
             .overlay(
@@ -120,7 +163,7 @@ struct StampButton: ButtonStyle {
 
     private func background(pressed: Bool) -> Color {
         if filled {
-            return Palette.ink.opacity(pressed ? 0.82 : 0.92)
+            return Palette.filament.opacity(pressed ? 0.82 : 1)
         }
         if kind == .tiny {
             return .clear
@@ -129,7 +172,7 @@ struct StampButton: ButtonStyle {
     }
 
     private var stroke: Color {
-        if filled { return Palette.ink.opacity(0.92) }
+        if filled { return Palette.filament }
         return Palette.ink.opacity(kind == .ghost ? 0.14 : 0.08)
     }
 }
@@ -138,20 +181,17 @@ struct ChannelTab: View {
     var title: String
     var selected: Bool
     var action: () -> Void
+    @Environment(\.projectTint) private var tint
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.relayUI(14, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Palette.ink : Palette.mute)
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(selected ? Palette.filament : Color.clear)
-                        .frame(height: 2)
-                }
+                .font(.relayUI(13, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? tint.on : Palette.ink.opacity(0.8))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(selected ? tint.color : Palette.inset, in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -163,19 +203,30 @@ struct ListAction: ButtonStyle {
     var expands: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.relayUI(13, weight: .medium))
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(maxWidth: expands ? .infinity : nil)
-            .foregroundStyle(accent ? Palette.filamentOn : Palette.ink)
-            .background(
-                (accent ? Palette.filament : Palette.inset).opacity(configuration.isPressed ? 0.82 : 1),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .focusable(false)
-            .focusEffectDisabled()
+        ListActionLabel(configuration: configuration, accent: accent, expands: expands)
+    }
+
+    private struct ListActionLabel: View {
+        let configuration: Configuration
+        let accent: Bool
+        let expands: Bool
+        @Environment(\.projectTint) private var tint
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.relayUI(12, weight: accent ? .bold : .medium))
+                .lineLimit(1)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .frame(maxWidth: expands ? .infinity : nil)
+                .foregroundStyle(accent ? tint.on : Palette.ink)
+                .background(accent ? tint.color : Palette.ink.opacity(0.08), in: Capsule())
+                .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.45))
+                .contentShape(Capsule())
+                .focusable(false)
+                .focusEffectDisabled()
+        }
     }
 }
 
@@ -183,13 +234,22 @@ struct HeaderAction: View {
     var title: String
     var accent: Bool = false
     var action: () -> Void
+    @Environment(\.projectTint) private var tint
 
     var body: some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.relayUI(13, weight: accent ? .semibold : .regular))
-            .foregroundStyle(accent ? Palette.filament : Palette.mute)
-            .focusEffectDisabled()
+        Button(action: action) {
+            Text(title)
+                .font(.relayUI(12, weight: accent ? .bold : .medium))
+                .foregroundStyle(accent ? tint.on : Palette.ink.opacity(0.85))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, accent ? 14 : 10)
+                .padding(.vertical, 6)
+                .background(accent ? tint.color : Palette.ink.opacity(0.07), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 }
 
@@ -209,6 +269,8 @@ struct AppearanceMenu: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .help("Appearance")
         .focusEffectDisabled()
     }
@@ -293,7 +355,7 @@ struct StatusBead: View {
 
     var body: some View {
         Circle()
-            .fill(live ? Palette.filament : Palette.beadOff)
+            .fill(live ? Palette.okInk : Palette.beadOff)
             .frame(width: 8, height: 8)
     }
 }

@@ -12,11 +12,11 @@ struct ContentView: View {
             Rectangle().fill(Palette.line).frame(width: 1)
             VStack(spacing: 0) {
                 MainHeader(session: session, appearance: $appearance)
-                Rectangle().fill(Palette.line).frame(height: 1)
                 mainBody
             }
         }
         .background(Palette.desk)
+        .environment(\.projectTint, session.openTint)
         .disabled(session.storeUnavailable)
         .overlay {
             if session.storeUnavailable {
@@ -122,6 +122,23 @@ struct StoreUnavailableView: View {
     }
 }
 
+extension HarborSession {
+    /// The project that is open, or that holds the open repo.
+    var openProject: UserProject? {
+        guard !showingUnmatched else { return nil }
+        if let repo = selectedProjectId {
+            return userProjects.first { $0.repoIds.contains(repo) }
+        }
+        return selectedUserProject
+    }
+
+    func tint(for project: UserProject?) -> ProjectTint {
+        ProjectTint.at(userProjects.firstIndex { $0.id == project?.id })
+    }
+
+    var openTint: ProjectTint { tint(for: openProject) }
+}
+
 struct SidebarView: View {
     @Bindable var session: HarborSession
 
@@ -129,7 +146,7 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Harbor")
-                    .font(.relayUI(15, weight: .semibold))
+                    .font(.relayDisplay(18, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
@@ -140,6 +157,7 @@ struct SidebarView: View {
                         .foregroundStyle(.white.opacity(0.8))
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help("New project")
                 .accessibilityLabel("New project")
             }
@@ -148,6 +166,7 @@ struct SidebarView: View {
             .padding(.bottom, 10)
 
             sidebarRow(
+                tint: ProjectTint(color: Palette.badge, on: .white),
                 title: "Unmatched",
                 count: session.unmatchedItems.count,
                 selected: session.showingUnmatched,
@@ -190,8 +209,10 @@ struct SidebarView: View {
                             .padding(.top, 6)
                     }
                     ForEach(session.filteredUserProjects) { group in
-                        VStack(alignment: .leading, spacing: 1) {
+                        let tint = session.tint(for: group)
+                        VStack(alignment: .leading, spacing: 2) {
                             sidebarRow(
+                                tint: tint,
                                 title: group.name,
                                 count: group.repoIds.count,
                                 selected: session.selectedUserProjectId == group.id && session.selectedProjectId == nil,
@@ -207,6 +228,7 @@ struct SidebarView: View {
                             ForEach(group.repoIds, id: \.self) { repoId in
                                 if let repo = session.repo(for: repoId) {
                                     sidebarRow(
+                                        tint: tint,
                                         title: repo.repo,
                                         count: session.openTaskCount(for: repo.id),
                                         selected: session.selectedProjectId == repo.id,
@@ -238,6 +260,7 @@ struct SidebarView: View {
     }
 
     private func sidebarRow(
+        tint: ProjectTint,
         title: String,
         count: Int,
         selected: Bool,
@@ -246,23 +269,47 @@ struct SidebarView: View {
         live: Bool? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 8) {
-            if let live {
+        let filled = selected && !indent
+        let badge = !emphasized && !indent && count > 0
+        return HStack(spacing: 8) {
+            if emphasized {
+                ProjectSquare(
+                    name: title,
+                    tint: filled ? ProjectTint(color: tint.on, on: tint.color) : tint,
+                    size: 20
+                )
+            } else if !indent {
+                Image(systemName: "tray.fill")
+                    .font(.system(size: 12))
+                    .frame(width: 20)
+            } else if let live {
                 StatusBead(live: live)
             }
-            Text(indent ? "#\(title)" : title)
-                .font(.relayUI(13, weight: selected || emphasized ? .medium : .regular))
-                .foregroundStyle(.white.opacity(selected ? 1 : 0.82))
+            Text(indent ? "# \(title)" : title)
+                .font(.relayUI(13, weight: selected || emphasized ? .semibold : .regular))
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text("\(count)")
-                .font(.relayUI(11))
-                .foregroundStyle(.white.opacity(0.4))
+            if badge {
+                Text("\(count)")
+                    .font(.relayUI(11, weight: .bold))
+                    .foregroundStyle(filled ? tint.color : tint.on)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(filled ? tint.on : tint.color, in: Capsule())
+            } else {
+                Text("\(count)")
+                    .font(.relayUI(11))
+                    .opacity(0.55)
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.leading, indent ? 10 : 0)
-        .padding(.vertical, 4)
-        .background(selected ? Palette.filament.opacity(0.42) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .foregroundStyle(filled ? tint.on : .white.opacity(selected ? 1 : 0.82))
+        .padding(.horizontal, 8)
+        .padding(.leading, indent ? 14 : 0)
+        .padding(.vertical, 5)
+        .background(
+            filled ? tint.color : (selected ? tint.color.opacity(0.3) : .clear),
+            in: RoundedRectangle(cornerRadius: Palette.rowRadius, style: .continuous)
+        )
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .accessibilityAddTraits(.isButton)
@@ -272,13 +319,20 @@ struct SidebarView: View {
 struct MainHeader: View {
     @Bindable var session: HarborSession
     @Binding var appearance: AppearanceChoice
+    @Environment(\.projectTint) private var tint
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
+            HStack(spacing: 8) {
+                if let project = session.openProject {
+                    ProjectSquare(name: project.name, tint: tint, size: 48)
+                        .padding(.trailing, 4)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(headerTitle)
-                        .font(.relayUI(18, weight: .bold))
+                        .font(.relayDisplay(28, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                         .foregroundStyle(Palette.ink)
                     Text(headerSubtitle)
                         .font(.relayUI(12))
@@ -305,11 +359,11 @@ struct MainHeader: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, showsTabs ? 0 : 8)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
 
             if showsTabs {
-                HStack(spacing: 0) {
+                HStack(spacing: 6) {
                     ForEach(WorkspaceTab.allCases) { tab in
                         ChannelTab(title: tab.label, selected: session.workspaceTab == tab) {
                             session.selectTab(tab)
@@ -317,10 +371,25 @@ struct MainHeader: View {
                     }
                     Spacer()
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             }
         }
-        .background(Palette.desk)
+        .background {
+            LinearGradient(
+                colors: [headerTint.color.opacity(0.34), headerTint.color.opacity(0.08)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .background(Palette.desk)
+        }
+        .overlay(alignment: .bottom) {
+            headerTint.color.frame(height: 3)
+        }
+    }
+
+    private var headerTint: ProjectTint {
+        session.showingUnmatched ? ProjectTint(color: Palette.badge, on: .white) : tint
     }
 
     private var showsTabs: Bool {
@@ -406,16 +475,16 @@ struct ProjectCanvas: View {
 
     @ViewBuilder
     private var filesTab: some View {
-        slackChannelsList
-        assetsList
+        slackChannelsList.sectionCard()
+        assetsList.sectionCard()
     }
 
     @ViewBuilder
     private var gitTab: some View {
         if let project = session.selectedProject {
-            pullsList(project)
-            worktreesList(project)
-            branchesList(project)
+            pullsList(project).sectionCard()
+            worktreesList(project).sectionCard()
+            branchesList(project).sectionCard()
         } else if let userProject = session.selectedUserProject {
             projectGitTab(userProject)
         }
@@ -424,11 +493,11 @@ struct ProjectCanvas: View {
     @ViewBuilder
     private var aiTab: some View {
         if session.selectedProject != nil {
-            sessionsList
-            skillsList
+            sessionsList.sectionCard()
+            skillsList.sectionCard()
         } else {
-            projectSessionsList
-            projectSkillsList
+            projectSessionsList.sectionCard()
+            projectSkillsList.sectionCard()
         }
     }
 
@@ -457,6 +526,7 @@ struct ProjectCanvas: View {
             .onChange(of: session.taskComposerFocus) { _, _ in
                 taskFieldFocused = true
             }
+            .padding(.horizontal, 8)
             if session.tasks.isEmpty {
                 emptyNote("No tasks yet.")
             }
@@ -491,6 +561,7 @@ struct ProjectCanvas: View {
                 }
             }
         }
+        .sectionCard()
     }
 
     private var notesTab: some View {
@@ -498,14 +569,14 @@ struct ProjectCanvas: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Notes")
-                        .font(.relayUI(13, weight: .semibold))
+                        .font(.relayDisplay(15, weight: .bold))
                         .foregroundStyle(Palette.ink)
                     Text(session.projectNotes.isEmpty ? "None" : "\(session.projectNotes.count)")
                         .font(.relayUI(12))
                         .foregroundStyle(Palette.mute)
                     Spacer()
                     Button("New note") { session.createNote() }
-                        .buttonStyle(ListAction())
+                        .buttonStyle(ListAction(accent: true))
                 }
                 .padding(.horizontal, 8)
                 if session.projectNotes.isEmpty {
@@ -549,9 +620,11 @@ struct ProjectCanvas: View {
             .padding(.vertical, 12)
             .frame(width: 240)
             .frame(maxHeight: .infinity, alignment: .top)
-            Rectangle().fill(Palette.line).frame(width: 1)
+            .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             noteEditor
+                .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.desk)
     }
@@ -625,8 +698,10 @@ struct ProjectCanvas: View {
     }
 
     private var secretsTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Secrets", note: session.projectSecrets.isEmpty ? "None" : "\(session.projectSecrets.count)")
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("New secret", note: "")
+            VStack(alignment: .leading, spacing: 8) {
             composerField("Name", text: $session.newSecretName)
             HStack(spacing: 8) {
                 Button("String") { session.newSecretKind = .string }
@@ -662,9 +737,15 @@ struct ProjectCanvas: View {
                     .buttonStyle(ListAction(accent: true))
                 Spacer()
             }
+            }
+            .padding(.horizontal, 8)
             if !session.secretNote.isEmpty {
                 emptyNote(session.secretNote)
             }
+            }
+            .sectionCard()
+            VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Secrets", note: session.projectSecrets.isEmpty ? "None" : "\(session.projectSecrets.count)")
             if session.projectSecrets.isEmpty {
                 emptyNote("No secrets yet.")
             }
@@ -706,6 +787,8 @@ struct ProjectCanvas: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
             }
+        }
+            .sectionCard()
         }
     }
 
@@ -751,6 +834,7 @@ struct ProjectCanvas: View {
                     .buttonStyle(ListAction(accent: true))
                     .disabled(session.isSlackBusy || session.projectSlackChannels.isEmpty)
             }
+            .padding(.horizontal, 8)
             if !session.slackLinkNote.isEmpty {
                 emptyNote(session.slackLinkNote)
             }
@@ -764,12 +848,15 @@ struct ProjectCanvas: View {
                 .buttonStyle(ListAction())
                 .padding(.horizontal, 8)
             if showsAssetForm {
-                composerField("Title", text: $session.newAssetTitle)
-                HStack(spacing: 8) {
-                    composerField("URL or file path", text: $session.newAssetTarget, mono: true)
-                    Button("Add") { session.addProjectAsset() }
-                        .buttonStyle(ListAction())
+                VStack(alignment: .leading, spacing: 8) {
+                    composerField("Title", text: $session.newAssetTitle)
+                    HStack(spacing: 8) {
+                        composerField("URL or file path", text: $session.newAssetTarget, mono: true)
+                        Button("Add") { session.addProjectAsset() }
+                            .buttonStyle(ListAction(accent: true))
+                    }
                 }
+                .padding(.horizontal, 8)
             }
             if session.projectAssets.isEmpty {
                 emptyNote("No related assets or links yet.")
@@ -975,7 +1062,10 @@ struct ProjectCanvas: View {
             if let pr = project.pullRequests.first(where: { $0.headRefName == branch.name }) {
                 Text("PR #\(pr.number)")
                     .font(.relayUI(11, weight: .medium))
-                    .foregroundStyle(Palette.filament)
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(session.openTint.color.opacity(0.3), in: Capsule())
             }
             Spacer(minLength: 8)
             if let date = branch.date {
@@ -1015,63 +1105,77 @@ struct ProjectCanvas: View {
     private func projectOverview(_ userProject: UserProject) -> some View {
         let repos = session.repos(in: userProject)
         let openTasks = session.tasks.filter { $0.status == .open }
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                overviewHeader("Repos", note: repos.isEmpty ? "No repos yet." : "\(repos.count)", tab: nil)
-                if repos.isEmpty {
+        VStack(alignment: .leading, spacing: 14) {
+            if repos.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    overviewHeader("Repos", note: "No repos yet.", tab: nil)
                     emptyNote("Add a local checkout to see pull requests, branches, and worktrees.")
                 }
-                ForEach(repos) { repo in
-                    repoRow(repo)
+                .sectionCard()
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
+                    ForEach(repos) { repo in
+                        repoCard(repo)
+                    }
                 }
             }
-            overviewTasks(openTasks)
-            overviewFiles
-            overviewPulls(repos)
-            overviewNotes
-            overviewSecrets
+            overviewTasks(openTasks).sectionCard()
+            overviewFiles.sectionCard()
+            overviewPulls(repos).sectionCard()
+            overviewNotes.sectionCard()
+            overviewSecrets.sectionCard()
         }
     }
 
     @ViewBuilder
     private func repoOverview(_ project: TrackedProject) -> some View {
         let openTasks = session.tasks.filter { $0.status == .open }
-        VStack(alignment: .leading, spacing: 16) {
-            repoFacts(project)
-            overviewTasks(openTasks)
-            overviewFiles
-            overviewNotes
-            overviewSecrets
+        VStack(alignment: .leading, spacing: 14) {
+            repoFacts(project).sectionCard()
+            overviewTasks(openTasks).sectionCard()
+            overviewFiles.sectionCard()
+            overviewNotes.sectionCard()
+            overviewSecrets.sectionCard()
             messagesList
         }
     }
 
-    private func repoRow(_ repo: TrackedProject) -> some View {
+    private func repoCard(_ repo: TrackedProject) -> some View {
         Button {
             session.select(projectId: repo.id)
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                StatusBead(live: !repo.stale && repo.lastRefresh != nil)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(repo.title)
-                        .font(.relayUI(13, weight: .medium))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    StatusBead(live: !repo.stale && repo.lastRefresh != nil)
+                    Text(repo.repo)
+                        .font(.relayUI(14, weight: .semibold))
                         .foregroundStyle(Palette.ink)
-                    Text(repo.primaryPath ?? repo.originURL)
-                        .font(.relayUI(11))
-                        .foregroundStyle(Palette.mute)
                         .lineLimit(1)
                 }
-                Spacer()
-                Text(repo.currentBranch ?? "—")
-                    .font(.relayMono(11))
-                    .foregroundStyle(Palette.mute)
-                Text(repo.statusNote ?? "\(repo.pullRequests.count) PRs")
+                Text(repo.primaryPath ?? repo.originURL)
                     .font(.relayUI(11))
                     .foregroundStyle(Palette.mute)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(repo.currentBranch ?? "—")
+                        .font(.relayMono(11))
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(repo.statusNote ?? "\(repo.pullRequests.count) PRs")
+                        .font(.relayUI(11, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Palette.ink.opacity(0.8))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(rowFill(session.detailSelection == .repo(repo.id)))
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(alignment: .top) {
+                session.openTint.color.frame(height: 3)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -1213,7 +1317,7 @@ struct ProjectCanvas: View {
     private func overviewHeader(_ title: String, note: String, tab: WorkspaceTab?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(.relayUI(13, weight: .semibold))
+                .font(.relayDisplay(15, weight: .bold))
                 .foregroundStyle(Palette.ink)
             if !note.isEmpty {
                 Text(note)
@@ -1224,8 +1328,8 @@ struct ProjectCanvas: View {
             if let tab {
                 Button("View all") { session.selectTab(tab) }
                     .buttonStyle(.plain)
-                    .font(.relayUI(12))
-                    .foregroundStyle(Palette.filament)
+                    .font(.relayUI(12, weight: .semibold))
+                    .foregroundStyle(Palette.ink.opacity(0.75))
             }
         }
         .padding(.horizontal, 8)
@@ -1245,7 +1349,7 @@ struct ProjectCanvas: View {
                     } label: {
                         HStack {
                             Text(repo.title)
-                                .font(.relayUI(13, weight: .semibold))
+                                .font(.relayDisplay(18, weight: .bold))
                                 .foregroundStyle(Palette.ink)
                             Spacer()
                             Text(repo.statusNote ?? "\(repo.pullRequests.count) open PRs")
@@ -1258,9 +1362,9 @@ struct ProjectCanvas: View {
                         Button("Open repo") { session.select(projectId: repo.id) }
                         Button("Details") { session.detailSelection = .repo(repo.id) }
                     }
-                    pullsList(repo)
-                    worktreesList(repo)
-                    branchesList(repo)
+                    pullsList(repo).sectionCard()
+                    worktreesList(repo).sectionCard()
+                    branchesList(repo).sectionCard()
                 }
             }
         }
@@ -1269,7 +1373,7 @@ struct ProjectCanvas: View {
     private func sectionHeader(_ title: String, note: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(.relayUI(13, weight: .semibold))
+                .font(.relayDisplay(15, weight: .bold))
                 .foregroundStyle(Palette.ink)
             Text(note)
                 .font(.relayUI(12))
@@ -1324,7 +1428,7 @@ struct ProjectCanvas: View {
     }
 
     private func rowFill(_ selected: Bool) -> Color {
-        selected ? Palette.filament.opacity(0.08) : Color.clear
+        selected ? session.openTint.color.opacity(0.18) : Color.clear
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
