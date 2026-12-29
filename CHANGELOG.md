@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Half-typed fields and AI sessions no longer carry over to another project. AI sessions are found for folders with dots, underscores or spaces, linked git worktrees are recognised, and one refused Teams chat or channel no longer drops the rest.
 - Fixed Gmail and Microsoft sign-in and Gmail token refresh. Slack keeps what it could read when rate limited and follows every page. Mail catches up in batches instead of skipping. Failed Grok requests are retried. A slow import no longer holds back git and pull requests, and a failed `gh` call keeps the last list.
 - Fixed data loss: reopened notes keep their own images, typing is saved on quit, an unreachable store folder is reported instead of replaced by an empty one, a failed store move leaves nothing half-copied, a failed Keychain write keeps what you typed, and removing a project, note or secret asks first.
 - Unmatched items can be dismissed and restored. Slack names, mentions, links and emoji show as text, and messages stored twice are merged.

@@ -326,25 +326,30 @@ enum LocalAIScanner {
         return skills
     }
 
-    private static func decodeDashEncodedFolder(_ encoded: String) -> String? {
+    /// The tools write a folder path with every other character than letters and
+    /// digits as "-", so match by writing each directory name the same way.
+    static func decodeDashEncodedFolder(_ encoded: String) -> String? {
         var remaining = encoded
         if remaining.hasPrefix("-") { remaining.removeFirst() }
         guard !remaining.isEmpty else { return nil }
-        var current = URL(fileURLWithPath: "/")
-        while !remaining.isEmpty {
-            guard let children = try? FileManager.default.contentsOfDirectory(atPath: current.path) else { return nil }
-            let match = children
-                .filter { remaining == $0 || remaining.hasPrefix($0 + "-") }
-                .max(by: { $0.count < $1.count })
-            guard let match else { return nil }
-            current.appendPathComponent(match)
-            if remaining == match {
-                remaining = ""
-            } else {
-                remaining = String(remaining.dropFirst(match.count + 1))
+        return folder(matching: remaining, under: "/")
+    }
+
+    private static func folder(matching remaining: String, under path: String) -> String? {
+        guard let children = try? FileManager.default.contentsOfDirectory(atPath: path) else { return nil }
+        let matches = children
+            .map { (name: $0, encoded: String($0.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })) }
+            .filter { remaining == $0.encoded || remaining.hasPrefix($0.encoded + "-") }
+            // Longest first; another is tried if the rest of the path is not under it.
+            .sorted { ($0.encoded.count, $1.name) > ($1.encoded.count, $0.name) }
+        for match in matches {
+            let next = URL(fileURLWithPath: path).appendingPathComponent(match.name).path
+            if remaining == match.encoded { return next }
+            if let found = folder(matching: String(remaining.dropFirst(match.encoded.count + 1)), under: next) {
+                return found
             }
         }
-        return current.path
+        return nil
     }
 
     private static func gitRoot(from value: Any?) -> String? {

@@ -16,8 +16,25 @@ final class HarborSession {
     var projects: [TrackedProject] = []
     var discoveredRepos: [TrackedProject] = []
     var userProjects: [UserProject] = []
-    var selectedProjectId: String?
-    var selectedUserProjectId: String?
+    var selectedProjectId: String? {
+        didSet {
+            guard oldValue != selectedProjectId else { return }
+            newTaskTitle = ""
+        }
+    }
+    var selectedUserProjectId: String? {
+        didSet {
+            guard oldValue != selectedUserProjectId else { return }
+            newTaskTitle = ""
+            newAssetTitle = ""
+            newAssetTarget = ""
+            newSecretName = ""
+            newSecretValue = ""
+            newSecretFileURL = nil
+            secretNote = ""
+            revealedSecretId = nil
+        }
+    }
     var showingUnmatched = false
     var workspaceTab: WorkspaceTab = .overview
     var detailSelection: DetailSelection?
@@ -281,6 +298,8 @@ final class HarborSession {
         if selectedUserProjectId == nil || !(selectedUserProject?.repoIds.contains(projectId) ?? false) {
             selectedUserProjectId = userProjects.first(where: { $0.repoIds.contains(projectId) })?.id
         }
+        aiSessions = []
+        aiSkills = []
         projectAISessions = []
         projectAISkills = []
         availableSlackChannels = []
@@ -303,6 +322,8 @@ final class HarborSession {
         selectedProjectId = nil
         aiSessions = []
         aiSkills = []
+        projectAISessions = []
+        projectAISkills = []
         loadTasks()
         loadProjectAssets()
         loadProjectNotes()

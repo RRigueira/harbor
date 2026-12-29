@@ -66,7 +66,7 @@ enum RepoScanner {
 
     static func inspect(repoURL: URL, gitURL: URL) -> DiscoveredCheckout? {
         let gitDir = resolveGitDir(gitURL)
-        let configText = (try? String(contentsOf: gitDir.appendingPathComponent("config"), encoding: .utf8)) ?? ""
+        let configText = (try? String(contentsOf: commonGitDir(gitDir).appendingPathComponent("config"), encoding: .utf8)) ?? ""
         let remotes = parseRemotes(configText)
         let origin = remotes.first(where: { $0.name == "origin" }) ?? remotes.first
         let branch = currentBranch(gitDir: gitDir)
@@ -101,6 +101,13 @@ enum RepoScanner {
         }
         flush()
         return remotes
+    }
+
+    private static func commonGitDir(_ gitDir: URL) -> URL {
+        guard let text = try? String(contentsOf: gitDir.appendingPathComponent("commondir"), encoding: .utf8) else { return gitDir }
+        let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        return gitDir.appendingPathComponent(path).standardizedFileURL
     }
 
     private static func resolveGitDir(_ gitURL: URL) -> URL {
