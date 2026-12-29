@@ -16,6 +16,7 @@ struct ContentView: View {
             }
         }
         .background(Palette.desk)
+        .ignoresSafeArea(.container, edges: .top)
         .environment(\.projectTint, session.openTint)
         .disabled(session.storeUnavailable)
         .overlay {
@@ -162,7 +163,7 @@ struct SidebarView: View {
                 .accessibilityLabel("New project")
             }
             .padding(.horizontal, 14)
-            .padding(.top, 16)
+            .padding(.top, 38)
             .padding(.bottom, 10)
 
             sidebarRow(
@@ -325,20 +326,18 @@ struct MainHeader: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 if let project = session.openProject {
-                    ProjectSquare(name: project.name, tint: tint, size: 48)
-                        .padding(.trailing, 4)
+                    ProjectSquare(name: project.name, tint: tint, size: 22)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(headerTitle)
-                        .font(.relayDisplay(28, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .foregroundStyle(Palette.ink)
-                    Text(headerSubtitle)
-                        .font(.relayUI(12))
-                        .foregroundStyle(Palette.mute)
-                        .lineLimit(1)
-                }
+                Text(headerTitle)
+                    .font(.relayUI(15, weight: .bold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Text(headerSubtitle)
+                    .font(.relayUI(12))
+                    .foregroundStyle(Palette.mute)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
                 AppearanceMenu(appearance: $appearance)
                 HeaderAction(title: "Connections") { session.shell.showConnections = true }
@@ -358,9 +357,8 @@ struct MainHeader: View {
                     HeaderAction(title: "New project", accent: true) { session.beginNewProject() }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
 
             if showsTabs {
                 HStack(spacing: 6) {
@@ -372,25 +370,14 @@ struct MainHeader: View {
                     }
                     Spacer()
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
             }
         }
-        .background {
-            LinearGradient(
-                colors: [headerTint.color.opacity(0.34), headerTint.color.opacity(0.08)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .background(Palette.desk)
-        }
+        .background(Palette.panel)
         .overlay(alignment: .bottom) {
-            headerTint.color.frame(height: 3)
+            Palette.line.frame(height: 1)
         }
-    }
-
-    private var headerTint: ProjectTint {
-        session.showingUnmatched ? ProjectTint(color: Palette.badge, on: .white) : tint
     }
 
     private var showsTabs: Bool {
@@ -425,6 +412,11 @@ struct ProjectCanvas: View {
         Group {
             if session.workspaceTab == .notes, session.selectedProject != nil || session.showingProjectOverview {
                 notesTab
+            } else if session.workspaceTab == .info, session.selectedProject != nil || session.showingProjectOverview {
+                MessageFeed(session: session)
+                    .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -459,6 +451,8 @@ struct ProjectCanvas: View {
             } else {
                 tasksTab
             }
+        case .info:
+            MessageFeed(session: session)
         case .notes:
             notesTab
         case .secrets:
@@ -629,13 +623,10 @@ struct ProjectCanvas: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 12)
-            .frame(width: 200)
+            .frame(width: 240)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             noteEditor
-                .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            MessageFeed(session: session)
-                .frame(width: 290)
                 .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(12)

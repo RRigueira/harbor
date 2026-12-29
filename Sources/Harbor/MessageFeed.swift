@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The open page's Slack and Mail messages, beside its notes.
+/// The open page's Slack and Mail messages.
 struct MessageFeed: View {
     let session: HarborSession
     @State private var filter = Filter.all
     @State private var expanded: Set<String> = []
+    @State private var reading: ChannelItem?
+    @State private var copiedId: String?
 
     private enum Filter: String, CaseIterable {
         case all = "All"
@@ -50,7 +52,81 @@ struct MessageFeed: View {
             }
         }
         .padding(12)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(item: $reading) { reader($0) }
+    }
+
+    private func reader(_ item: ChannelItem) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.displayTitle)
+                    .font(.relayDisplay(18, weight: .bold))
+                    .foregroundStyle(Palette.ink)
+                Text("\(item.displayAuthor)  ·  \(item.receivedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.relayUI(12))
+                    .foregroundStyle(Palette.mute)
+            }
+            .textSelection(.enabled)
+            ScrollView {
+                Text(item.displayBody)
+                    .font(.relayUI(13))
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 6) {
+                copyButton(item)
+                slackButton(item)
+                sparkButton(item)
+                Spacer()
+                Button("Close") { reading = nil }
+                    .buttonStyle(ListAction(accent: true))
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 620, height: 520)
+        .background(Palette.desk)
+    }
+
+    private func copyButton(_ item: ChannelItem) -> some View {
+        Button(copiedId == item.id ? "Copied" : "Copy") { copy(item) }
+            .buttonStyle(ListAction())
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private func slackButton(_ item: ChannelItem) -> some View {
+        if let link = item.permalink, let url = URL(string: link) {
+            Button(item.source == .slack ? "Open in Slack" : "Open in browser") { NSWorkspace.shared.open(url) }
+                .buttonStyle(ListAction())
+                .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func sparkButton(_ item: ChannelItem) -> some View {
+        if item.id.hasPrefix(SparkMail.itemPrefix) {
+            Button("Open in Spark") {
+                if let url = SparkMail.link(forItem: item.id) { NSWorkspace.shared.open(url) }
+            }
+            .buttonStyle(ListAction())
+            .fixedSize()
+        }
+    }
+
+    private func copy(_ item: ChannelItem) {
+        let date = item.receivedAt.formatted(date: .abbreviated, time: .shortened)
+        var lines = ["\(item.displayAuthor), \(date)"]
+        if item.source != .slack { lines.append(item.displayTitle) }
+        lines += ["", item.displayBody]
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        copiedId = item.id
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedId == item.id { copiedId = nil }
+        }
     }
 
     private var emptyText: String {
@@ -94,11 +170,12 @@ struct MessageFeed: View {
                     .foregroundStyle(Palette.mute)
                     .lineLimit(1)
                 Spacer()
-                if let link = item.permalink, let url = URL(string: link) {
-                    Button("Open") { NSWorkspace.shared.open(url) }
-                        .buttonStyle(ListAction())
-                        .fixedSize()
-                }
+                copyButton(item)
+                Button("Open") { reading = item }
+                    .buttonStyle(ListAction())
+                    .fixedSize()
+                slackButton(item)
+                sparkButton(item)
                 Button("Make task") { session.makeTask(from: item) }
                     .buttonStyle(ListAction())
                     .fixedSize()

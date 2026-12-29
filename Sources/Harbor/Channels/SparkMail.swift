@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import zlib
 
 /// A domain, an address or a phrase that marks mail as belonging to a project.
 struct ProjectMailRule: Identifiable, Hashable, Sendable {
@@ -124,6 +125,42 @@ enum SparkMail {
             )
         }) else { return nil }
         return Array(items.values)
+    }
+
+    /// A link that opens one imported mail in Spark. The token is the account,
+    /// the message ids and a CRC32 of those, as Spark writes it.
+    static func link(forItem id: String) -> URL? {
+        guard id.hasPrefix(itemPrefix) else { return nil }
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(uri("messages.sqlite"), &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
+              let db = handle
+        else {
+            sqlite3_close(handle)
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 2000)
+        let key = String(id.dropFirst(itemPrefix.count))
+        var fields: [String] = []
+        _ = rows(db, """
+            SELECT json_extract(a.additionalInfo, '$.accountAddress'), m.messageId, m.gmailMessageId
+            FROM messages m JOIN accounts a ON a.pk = m.accountPk
+            WHERE m.messageId = ? ORDER BY m.receivedDate DESC LIMIT 1
+            """, [key]) { stmt in
+            let account = text(stmt, 0)
+            guard !account.isEmpty else { return }
+            fields = ["A:\(account)", "ID:\(text(stmt, 1).trimmingCharacters(in: CharacterSet(charactersIn: "<>")))"]
+            let gmailId = text(stmt, 2)
+            if !gmailId.isEmpty, gmailId != "0" { fields.append("gID:\(gmailId)") }
+        }
+        guard !fields.isEmpty else { return nil }
+        let joined = fields.joined(separator: ";")
+        let checksum = joined.utf8CString.dropLast().withUnsafeBytes {
+            crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count))
+        }
+        let token = Data("\(joined);\(checksum)".utf8).base64EncodedString(options: .lineLength64Characters)
+        guard let encoded = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        return URL(string: "readdle-spark://bl=\(encoded)")
     }
 
     /// The new text of a parsed message: its text parts up to the quoted history.

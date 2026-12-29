@@ -132,6 +132,7 @@ struct UserProject: Identifiable, Hashable, Sendable {
 enum WorkspaceTab: String, CaseIterable, Identifiable {
     case overview
     case tasks
+    case info
     case notes
     case secrets
     case files
@@ -145,7 +146,8 @@ enum WorkspaceTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "Overview"
         case .tasks: "Tasks"
-        case .notes: "Info"
+        case .info: "Info"
+        case .notes: "Notes"
         case .secrets: "Secrets"
         case .files: "Files"
         case .git: "Git"

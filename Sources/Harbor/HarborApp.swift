@@ -23,6 +23,7 @@ struct HarborApp: App {
             ContentView(session: session)
                 .frame(minWidth: 1180, minHeight: 740)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 960)
         .commands {
             CommandGroup(replacing: .appInfo) {

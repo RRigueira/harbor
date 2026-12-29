@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Messages can be copied, opened in full, or opened in Spark. Notes is its own tab again, and Info shows the messages.
+- A slimmer top bar, without the system title bar.
 - Mail from Spark: add a sender domain, address or words under a project's Settings, and only matching mail is imported into its Info tab.
 - Each project has a Settings tab for its name, repositories, Slack channels and Jira or Trello links. Linking moved there from Files and Tasks.
 - Connect buttons show a spinner while the connection is being tried.
