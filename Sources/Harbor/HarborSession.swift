@@ -2,6 +2,13 @@ import AppKit
 import Foundation
 import SwiftUI
 
+struct PendingDelete {
+    var title: String
+    var message: String
+    var button: String
+    var action: @MainActor () -> Void
+}
+
 @MainActor
 @Observable
 final class HarborSession {
@@ -25,6 +32,8 @@ final class HarborSession {
     }
     private(set) var unmatchedItems: [ChannelItem] = []
     private(set) var dismissedCount = 0
+    var pendingDelete: PendingDelete?
+    private(set) var storeUnavailable = false
     private(set) var openTaskCounts: [String: Int] = [:]
     var tasks: [ProjectTask] = []
     var probes: [SSHProbe] = []
@@ -143,6 +152,7 @@ final class HarborSession {
 
     func start() {
         connections.ghAvailable = ProcessRunner.findExecutable("gh") != nil
+        storeUnavailable = !store.isOpen
         userProjects = store.userProjects()
         Task { items = await ChannelBridge.cachedItems() }
         refresh()
@@ -393,6 +403,29 @@ final class HarborSession {
         }
         if !addedIds.isEmpty {
             selectUserProject(id: projectId)
+        }
+    }
+
+    func confirmRemoveProject(id: String, name: String) {
+        pendingDelete = PendingDelete(
+            title: "Remove “\(name)”?",
+            message: "Its tasks, notes, secrets and files kept in Harbor are deleted. Your repositories are not touched. This cannot be undone.",
+            button: "Remove project"
+        ) { [weak self] in self?.removeProject(id: id) }
+    }
+
+    func confirmDeleteSelectedNote() {
+        guard let id = selectedNoteId else { return }
+        let title = noteTitleDraft.isEmpty ? "this note" : "“\(noteTitleDraft)”"
+        pendingDelete = PendingDelete(title: "Delete \(title)?", message: "This cannot be undone.", button: "Delete note") { [weak self] in
+            guard self?.selectedNoteId == id else { return }
+            self?.deleteSelectedNote()
+        }
+    }
+
+    func confirmRemoveSecret(_ secret: ProjectSecret) {
+        pendingDelete = PendingDelete(title: "Delete “\(secret.name)”?", message: "This cannot be undone.", button: "Delete secret") { [weak self] in
+            self?.removeProjectSecret(secret)
         }
     }
 
@@ -787,12 +820,27 @@ final class HarborSession {
         }
     }
 
+    func retryStore() {
+        HarborStore.reopenAll()
+        storeUnavailable = !store.isOpen
+        if !storeUnavailable {
+            reloadAfterStoreMove()
+            refresh()
+        }
+    }
+
+    func useDefaultStore() {
+        UserDefaults.standard.removeObject(forKey: HarborStoreLocation.defaultsKey)
+        retryStore()
+    }
+
     private func reloadAfterStoreMove() {
         userProjects = store.userProjects()
         if let selectedUser = selectedUserProjectId, !userProjects.contains(where: { $0.id == selectedUser }) {
             selectedUserProjectId = nil
         }
         detailSelection = nil
+        clearNotes()
         loadTasks()
         loadProjectAssets()
         loadProjectNotes()
@@ -838,21 +886,14 @@ final class HarborSession {
         let name = newSecretName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         let id = UUID().uuidString
+        var secret = ProjectSecret(id: id, projectId: projectId, name: name, kind: .string, fileName: nil, createdAt: Date())
         switch newSecretKind {
         case .string:
-            let value = newSecretValue
-            guard !value.isEmpty else { return }
-            ProjectSecretStore.saveString(value, projectId: projectId, secretId: id)
-            store.upsert(
-                ProjectSecret(
-                    id: id,
-                    projectId: projectId,
-                    name: name,
-                    kind: .string,
-                    fileName: nil,
-                    createdAt: Date()
-                )
-            )
+            guard !newSecretValue.isEmpty else { return }
+            guard ProjectSecretStore.saveString(newSecretValue, projectId: projectId, secretId: id) else {
+                secretNote = "The Keychain did not save that value. Nothing was added."
+                return
+            }
         case .file:
             guard let source = newSecretFileURL else { return }
             do {
@@ -861,16 +902,13 @@ final class HarborSession {
                 secretNote = "Harbor could not copy that file."
                 return
             }
-            store.upsert(
-                ProjectSecret(
-                    id: id,
-                    projectId: projectId,
-                    name: name,
-                    kind: .file,
-                    fileName: source.lastPathComponent,
-                    createdAt: Date()
-                )
-            )
+            secret.kind = .file
+            secret.fileName = source.lastPathComponent
+        }
+        guard store.upsert(secret) else {
+            ProjectSecretStore.delete(secret)
+            secretNote = "Harbor could not write to its store. Nothing was added."
+            return
         }
         newSecretName = ""
         newSecretValue = ""
@@ -929,7 +967,10 @@ final class HarborSession {
             createdAt: now,
             updatedAt: now
         )
-        store.upsert(note)
+        guard store.upsert(note) else {
+            Diagnostics.logError("Could not create a note in the store.")
+            return
+        }
         projectNotes = store.notes(for: projectId)
         selectedNoteId = note.id
         noteTitleDraft = ""

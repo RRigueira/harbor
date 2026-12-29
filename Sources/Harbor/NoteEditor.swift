@@ -140,7 +140,7 @@ struct NoteRichTextEditor: NSViewRepresentable {
                 textView.textStorage?.setAttributedString(attributed)
             }
             if let noteView = textView as? NoteTextView {
-                NoteImageStore.restoreMissingImages(in: noteView)
+                NoteImageStore.fitImages(in: noteView)
             }
             textView.typingAttributes = NoteFormatting.bodyAttributes
             lastNonEmptySelection = NSRange(location: NSNotFound, length: 0)

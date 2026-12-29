@@ -17,6 +17,12 @@ struct ContentView: View {
             }
         }
         .background(Palette.desk)
+        .disabled(session.storeUnavailable)
+        .overlay {
+            if session.storeUnavailable {
+                StoreUnavailableView(session: session)
+            }
+        }
         .tint(Palette.ink)
         .preferredColorScheme(appearance.colorScheme)
         .sheet(isPresented: $session.shell.showConnections) {
@@ -48,6 +54,23 @@ struct ContentView: View {
             }
         }
         .onAppear { session.start() }
+        // The autosave waits for a pause in typing; do not lose what came after it.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            session.saveSelectedNote()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+            session.saveSelectedNote()
+        }
+        .confirmationDialog(
+            session.pendingDelete?.title ?? "",
+            isPresented: Binding(get: { session.pendingDelete != nil }, set: { if !$0 { session.pendingDelete = nil } }),
+            presenting: session.pendingDelete
+        ) { pending in
+            Button(pending.button, role: .destructive) { pending.action() }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.message)
+        }
     }
 
     @ViewBuilder
@@ -65,6 +88,36 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.desk)
+    }
+}
+
+/// Covers the window, so nothing can be typed that would not be saved.
+struct StoreUnavailableView: View {
+    let session: HarborSession
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Harbor can’t open its store")
+                .font(.relayDisplay(22, weight: .medium))
+            Text("Nothing was found at \(HarborStoreLocation.displayPath()). If it is on an external drive, connect it and try again.")
+                .font(.relayUI(13))
+                .foregroundStyle(Palette.mute)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            HStack {
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+                    .buttonStyle(StampButton(kind: .ghost))
+                if !HarborStoreLocation.isDefault {
+                    Button("Use default folder") { session.useDefaultStore() }
+                        .buttonStyle(StampButton(kind: .ghost))
+                }
+                Button("Try again") { session.retryStore() }
+                    .buttonStyle(StampButton(kind: .accent))
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.desk)
     }
 }
@@ -147,7 +200,7 @@ struct SidebarView: View {
                             ) { session.selectUserProject(id: group.id) }
                             .contextMenu {
                                 Button("Add repo") { session.beginAddRepo(projectId: group.id) }
-                                Button("Remove project", role: .destructive) { session.removeProject(id: group.id) }
+                                Button("Remove project", role: .destructive) { session.confirmRemoveProject(id: group.id, name: group.name) }
                             }
                             .accessibilityLabel(group.name)
 
@@ -485,7 +538,7 @@ struct ProjectCanvas: View {
                             .contextMenu {
                                 Button("Delete", role: .destructive) {
                                     session.selectNote(note.id)
-                                    session.deleteSelectedNote()
+                                    session.confirmDeleteSelectedNote()
                                 }
                             }
                         }
@@ -530,7 +583,7 @@ struct ProjectCanvas: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {
                     Spacer()
-                    Button("Delete") { session.deleteSelectedNote() }
+                    Button("Delete") { session.confirmDeleteSelectedNote() }
                         .buttonStyle(ListAction())
                 }
             }
@@ -639,7 +692,7 @@ struct ProjectCanvas: View {
                         }
                         Button("Copy") { session.copySecret(secret) }
                             .buttonStyle(ListAction())
-                        Button("Delete") { session.removeProjectSecret(secret) }
+                        Button("Delete") { session.confirmRemoveSecret(secret) }
                             .buttonStyle(ListAction())
                     }
                     if let value = session.revealedValue(for: secret) {

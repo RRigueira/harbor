@@ -56,45 +56,22 @@ enum NoteImageStore {
         return scaled
     }
 
-    static func imageFiles(projectId: String, noteId: String) -> [URL] {
-        let directory = folder(projectId: projectId, noteId: noteId)
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
-        return files
-            .filter { $0.pathExtension.lowercased() == "png" }
-            .sorted { lhs, rhs in
-                let left = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let right = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return left < right
-            }
-    }
-
+    /// Scales reopened images to the editor. Only the bounds change: assigning
+    /// `image` would replace the attachment's own data.
     @MainActor
-    static func restoreMissingImages(in textView: NoteTextView) {
-        guard let projectId = textView.projectId,
-              let noteId = textView.noteId,
-              let storage = textView.textStorage
-        else { return }
-        let files = imageFiles(projectId: projectId, noteId: noteId)
-        guard !files.isEmpty else { return }
+    static func fitImages(in textView: NoteTextView) {
+        guard let storage = textView.textStorage else { return }
+        let maxWidth = max((textView.textContainer?.size.width ?? 480) - 24, 160)
         let full = NSRange(location: 0, length: storage.length)
-        var fileIndex = 0
-        var restored = false
         storage.enumerateAttribute(.attachment, in: full) { value, _, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
-            if attachment.image == nil, fileIndex < files.count, let image = NSImage(contentsOf: files[fileIndex]) {
-                let maxWidth = max((textView.textContainer?.size.width ?? 480) - 24, 160)
-                attachment.image = fitted(image, maxWidth: maxWidth)
-                restored = true
-            }
-            fileIndex += 1
+            guard let attachment = value as? NSTextAttachment,
+                  let data = attachment.fileWrapper?.regularFileContents,
+                  let size = NSImage(data: data)?.size,
+                  size.width > maxWidth
+            else { return }
+            attachment.bounds = CGRect(x: 0, y: 0, width: maxWidth, height: floor(size.height * maxWidth / size.width))
         }
-        if restored {
-            textView.layoutManager?.invalidateDisplay(forCharacterRange: full)
-        }
+        textView.layoutManager?.invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
     }
 
     static func deleteNote(projectId: String, noteId: String) {

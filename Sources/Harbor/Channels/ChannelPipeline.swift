@@ -14,6 +14,8 @@ actor ChannelPipeline {
     func loadMatchedItems(projects: [TrackedProject]) async -> [ChannelItem] {
         var notes: [String] = []
         var ingested: [ChannelItem] = []
+        // Without a store, everything would be fetched and classified again and then dropped.
+        guard store.isOpen else { return [] }
 
         let stored = store.items()
 

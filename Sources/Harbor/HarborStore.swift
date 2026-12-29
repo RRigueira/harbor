@@ -71,6 +71,16 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
+    var isOpen: Bool {
+        queue.sync { db != nil }
+    }
+
+    static func reopenAll() {
+        for store in liveStores() {
+            store.openCurrent()
+        }
+    }
+
     static func relocate(to folder: URL) throws -> String {
         let destination = folder.standardizedFileURL
         let current = HarborStoreLocation.directory.standardizedFileURL
@@ -84,11 +94,12 @@ final class HarborStore: @unchecked Sendable {
         }
         let destinationDatabase = destination.appendingPathComponent("harbor.sqlite")
         let openingExisting = FileManager.default.fileExists(atPath: destinationDatabase.path)
+        var created: [URL] = []
         do {
             if !openingExisting {
-                try copyDatabase(from: current, to: destination)
-                try copySecrets(from: current, to: destination)
-                try copyNotes(from: current, to: destination)
+                try copyDatabase(from: current, to: destination, created: &created)
+                try copyFolder(ProjectSecretStore.secretsRoot(in: current), to: ProjectSecretStore.secretsRoot(in: destination), created: &created)
+                try copyFolder(NoteImageStore.notesRoot(in: current), to: NoteImageStore.notesRoot(in: destination), created: &created)
             }
             UserDefaults.standard.set(destination.path, forKey: HarborStoreLocation.defaultsKey)
             for store in stores {
@@ -100,10 +111,13 @@ final class HarborStore: @unchecked Sendable {
             }
             return "Copied the current store into that folder and opened it. The previous copy stays where it was."
         } catch {
+            for url in created {
+                try? FileManager.default.removeItem(at: url)
+            }
             for store in stores {
                 store.openCurrent()
             }
-            throw error
+            throw HarborStoreError.copyFailed(error.localizedDescription)
         }
     }
 
@@ -111,40 +125,28 @@ final class HarborStore: @unchecked Sendable {
         registry.live()
     }
 
-    private static func copyDatabase(from sourceDir: URL, to destinationDir: URL) throws {
-        let names = ["harbor.sqlite", "harbor.sqlite-wal", "harbor.sqlite-shm"]
-        var copied: [URL] = []
-        do {
-            for name in names {
-                let source = sourceDir.appendingPathComponent(name)
-                guard FileManager.default.fileExists(atPath: source.path) else { continue }
-                let destination = destinationDir.appendingPathComponent(name)
-                try FileManager.default.copyItem(at: source, to: destination)
-                copied.append(destination)
-            }
-        } catch {
-            for url in copied {
-                try? FileManager.default.removeItem(at: url)
-            }
-            throw HarborStoreError.copyFailed(error.localizedDescription)
+    private static func copyDatabase(from sourceDir: URL, to destinationDir: URL, created: inout [URL]) throws {
+        for name in ["harbor.sqlite", "harbor.sqlite-wal", "harbor.sqlite-shm"] {
+            let source = sourceDir.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: source.path) else { continue }
+            let destination = destinationDir.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: source, to: destination)
+            created.append(destination)
         }
     }
 
-    private static func copySecrets(from sourceDir: URL, to destinationDir: URL) throws {
-        try copyFolder(ProjectSecretStore.secretsRoot(in: sourceDir), to: ProjectSecretStore.secretsRoot(in: destinationDir))
-    }
-
-    private static func copyNotes(from sourceDir: URL, to destinationDir: URL) throws {
-        try copyFolder(NoteImageStore.notesRoot(in: sourceDir), to: NoteImageStore.notesRoot(in: destinationDir))
-    }
-
-    private static func copyFolder(_ source: URL, to destination: URL) throws {
-        guard FileManager.default.fileExists(atPath: source.path) else { return }
-        if FileManager.default.fileExists(atPath: destination.path) { return }
-        do {
-            try FileManager.default.copyItem(at: source, to: destination)
-        } catch {
-            throw HarborStoreError.copyFailed(error.localizedDescription)
+    /// Copies into a folder that may already exist, without replacing anything in it.
+    private static func copyFolder(_ source: URL, to destination: URL, created: inout [URL]) throws {
+        let files = FileManager.default
+        var isFolder: ObjCBool = false
+        guard files.fileExists(atPath: source.path, isDirectory: &isFolder) else { return }
+        if !files.fileExists(atPath: destination.path) {
+            created.append(destination)
+            try files.copyItem(at: source, to: destination)
+        } else if isFolder.boolValue {
+            for name in try files.contentsOfDirectory(atPath: source.path) {
+                try copyFolder(source.appendingPathComponent(name), to: destination.appendingPathComponent(name), created: &created)
+            }
         }
     }
 
@@ -164,8 +166,13 @@ final class HarborStore: @unchecked Sendable {
                 self.db = nil
             }
             let dir = HarborStoreLocation.directory
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent("harbor.sqlite")
+            if HarborStoreLocation.isDefault {
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            } else if !FileManager.default.fileExists(atPath: url.path) {
+                // An unmounted drive or a moved folder.
+                return
+            }
             if sqlite3_open(url.path, &db) != SQLITE_OK {
                 db = nil
                 return
@@ -468,7 +475,8 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func upsert(_ secret: ProjectSecret) {
+    @discardableResult
+    func upsert(_ secret: ProjectSecret) -> Bool {
         queue.sync {
             exec(
                 "INSERT OR REPLACE INTO user_project_secrets (id, project_id, name, kind, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?)",

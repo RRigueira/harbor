@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fixed data loss: reopened notes keep their own images, typing is saved on quit, an unreachable store folder is reported instead of replaced by an empty one, a failed store move leaves nothing half-copied, a failed Keychain write keeps what you typed, and removing a project, note or secret asks first.
 - Unmatched items can be dismissed and restored. Slack names, mentions, links and emoji show as text, and messages stored twice are merged.
 - Each refresh imports and matches only new messages. Slack threads are checked for replies for 30 days, and a manual assignment is no longer overwritten by the next refresh.
 - A click anywhere on a note row selects it, including the space between the title and the preview.

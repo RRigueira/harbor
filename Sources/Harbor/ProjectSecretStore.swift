@@ -16,7 +16,7 @@ enum ProjectSecretStore {
             .appendingPathComponent(secretId)
     }
 
-    static func saveString(_ value: String, projectId: String, secretId: String) {
+    static func saveString(_ value: String, projectId: String, secretId: String) -> Bool {
         KeychainStore.set(value, account: account(projectId: projectId, secretId: secretId))
     }
 
