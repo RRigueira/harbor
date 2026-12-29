@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Quitting Harbor no longer makes the next launch report that the last session ended unexpectedly.
+- The sidebar and the Unmatched list do less work on each redraw.
+- A note save now waits for a background import to finish instead of being dropped, and a failed save is logged and tried again on the next edit.
 - The window no longer freezes while SSH hosts and repositories refresh, and pull requests and branches stay visible during a rescan.
 - First Harbor build: project list, worktrees, pull requests, branches, tasks, and connection screens.
 - Connections can store read-only Jira Cloud, Jira Data Center, Trello, and Miro credentials in Keychain.

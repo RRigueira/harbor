@@ -17,7 +17,11 @@ final class HarborSession {
     var showNewProject = false
     var addRepoProjectId: String?
     var newProjectName = ""
-    var items: [ChannelItem] = []
+    var items: [ChannelItem] = [] {
+        didSet { unmatchedItems = items.filter { $0.projectIds.isEmpty } }
+    }
+    private(set) var unmatchedItems: [ChannelItem] = []
+    private(set) var openTaskCounts: [String: Int] = [:]
     var tasks: [ProjectTask] = []
     var probes: [SSHProbe] = []
     var accounts: [GitHubAccount] = []
@@ -124,10 +128,6 @@ final class HarborSession {
 
     func channelItem(for id: String) -> ChannelItem? {
         items.first(where: { $0.id == id })
-    }
-
-    var unmatchedItems: [ChannelItem] {
-        items.filter { $0.projectIds.isEmpty }
     }
 
     var matchedItems: [ChannelItem] {
@@ -711,7 +711,7 @@ final class HarborSession {
     }
 
     func openTaskCount(for projectId: String) -> Int {
-        store.openTaskCount(for: projectId)
+        openTaskCounts[projectId] ?? 0
     }
 
     func loadLocalAI() {
@@ -950,7 +950,11 @@ final class HarborSession {
         note.body = noteBodyDraft
         note.bodyRTF = nextRTF
         note.updatedAt = Date()
-        store.upsert(note)
+        guard store.upsert(note) else {
+            // Keep the old in-memory copy so the next save tries again.
+            Diagnostics.logError("Could not save a note to the store.")
+            return
+        }
         if let index = projectNotes.firstIndex(where: { $0.id == id }) {
             projectNotes[index] = note
             projectNotes.sort { $0.updatedAt > $1.updatedAt }
@@ -979,6 +983,7 @@ final class HarborSession {
     }
 
     private func loadTasks() {
+        openTaskCounts = store.openTaskCounts()
         guard let id = selectedProjectId ?? selectedUserProjectId else {
             tasks = []
             return

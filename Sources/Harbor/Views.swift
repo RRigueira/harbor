@@ -1503,7 +1503,7 @@ struct UnmatchedView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Inbox")
                         .font(.relayUI(13, weight: .semibold))

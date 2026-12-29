@@ -170,6 +170,9 @@ final class HarborStore: @unchecked Sendable {
                 db = nil
                 return
             }
+            // The session and the channel pipeline each hold a connection.
+            // Wait for the other one instead of dropping the write.
+            sqlite3_busy_timeout(db, 5000)
             exec("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, done_at REAL, source_item_id TEXT)")
             exec("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, source TEXT NOT NULL, account_id TEXT NOT NULL, conversation_id TEXT NOT NULL, received_at REAL NOT NULL, author TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, permalink TEXT, project_ids TEXT NOT NULL)")
             exec("CREATE TABLE IF NOT EXISTS maps (key TEXT PRIMARY KEY, project_id TEXT NOT NULL)")
@@ -201,8 +204,13 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func openTaskCount(for projectId: String) -> Int {
-        tasks(for: projectId).filter { $0.status == .open }.count
+    func openTaskCounts() -> [String: Int] {
+        queue.sync {
+            let rows = query("SELECT project_id, COUNT(*) FROM tasks WHERE status = ? GROUP BY project_id", bind: [TaskStatus.open.rawValue]) { stmt in
+                (string(stmt, 0), Int(sqlite3_column_int(stmt, 1)))
+            }
+            return Dictionary(uniqueKeysWithValues: rows)
+        }
     }
 
     func upsert(_ task: ProjectTask) {
@@ -376,7 +384,9 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func upsert(_ note: ProjectNote) {
+    /// Returns false when the note did not reach the database.
+    @discardableResult
+    func upsert(_ note: ProjectNote) -> Bool {
         queue.sync {
             exec(
                 "INSERT OR REPLACE INTO user_project_notes (id, project_id, title, body, created_at, updated_at, body_rtf) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -515,13 +525,14 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    private func exec(_ sql: String, bind: [Any] = []) {
-        guard let db else { return }
+    @discardableResult
+    private func exec(_ sql: String, bind: [Any] = []) -> Bool {
+        guard let db else { return false }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(stmt) }
         bindValues(stmt, bind)
-        sqlite3_step(stmt)
+        return sqlite3_step(stmt) == SQLITE_DONE
     }
 
     private func query<T>(_ sql: String, bind: [Any], map: (OpaquePointer) -> T) -> [T] {

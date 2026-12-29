@@ -1,8 +1,16 @@
 import AppKit
 import SwiftUI
 
+/// Without this the next launch reports the previous one as a crash.
+private final class HarborAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillTerminate(_ notification: Notification) {
+        Diagnostics.markCleanExit()
+    }
+}
+
 @main
 struct HarborApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: HarborAppDelegate
     @State private var session = HarborSession()
 
     init() {
