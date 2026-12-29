@@ -68,13 +68,6 @@ struct ServiceOnboardingSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Connect services")
-                .font(.relayDisplay(24, weight: .medium))
-                .foregroundStyle(Palette.ink)
-            Text("Harbor reads Slack, Jira, and Trello. Secrets stay in Keychain. Nothing is posted. You can skip a service and finish later from Connections.")
-                .font(.relayUI(12))
-                .foregroundStyle(Palette.mute)
-
             stepRail
 
             ScrollView {
@@ -108,6 +101,9 @@ struct ServiceOnboardingSheet: View {
             }
         }
         .padding(20)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "Connect services", subtitle: "Harbor reads Slack, Jira, and Trello. Secrets stay in Keychain. Nothing is posted. You can skip a service and finish later from Connections.")
+        }
         .frame(width: 720, height: 860)
         .background(Palette.desk)
         .onAppear {
@@ -294,7 +290,7 @@ struct ServiceOnboardingSheet: View {
             HStack(spacing: 8) {
                 StatusBead(live: connected)
                 Text(name)
-                    .font(.relayUI(13, weight: .medium))
+                    .font(.relayDisplay(15, weight: .bold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
                 Text(connected ? "Connected" : "Missing")
@@ -307,11 +303,7 @@ struct ServiceOnboardingSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous)
-                .strokeBorder(Palette.line, lineWidth: 1)
-        )
+        .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name) connect steps, \(connected ? "Connected" : "Missing")")
     }

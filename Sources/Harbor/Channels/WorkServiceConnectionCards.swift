@@ -162,7 +162,7 @@ struct WorkServiceConnectionCards: View {
             HStack(spacing: 8) {
                 StatusBead(live: connected)
                 Text(name)
-                    .font(.relayUI(13, weight: .medium))
+                    .font(.relayDisplay(15, weight: .bold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
                 Text(connected ? "Connected" : "Missing")
@@ -175,11 +175,7 @@ struct WorkServiceConnectionCards: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous)
-                .strokeBorder(Palette.line, lineWidth: 1)
-        )
+        .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name), \(connected ? "Connected" : "Missing")")
     }

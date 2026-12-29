@@ -124,6 +124,39 @@ extension View {
     }
 }
 
+/// The tinted band at the top of a popup, like the one over a project.
+struct SheetHeader: View {
+    var title: String
+    var subtitle: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.relayDisplay(24, weight: .bold))
+                .foregroundStyle(Palette.ink)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.relayUI(12))
+                    .foregroundStyle(Palette.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .background {
+            LinearGradient(
+                colors: [ProjectTint.neutral.color.opacity(0.34), ProjectTint.neutral.color.opacity(0.08)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .overlay(alignment: .bottom) {
+            ProjectTint.neutral.color.frame(height: 3)
+        }
+    }
+}
+
 struct StampButton: ButtonStyle {
     enum Kind { case accent, ghost, tiny, block }
     var kind: Kind
@@ -141,11 +174,6 @@ struct StampButton: ButtonStyle {
             .frame(maxWidth: (kind == .block || expands) ? .infinity : nil)
             .foregroundStyle(foreground)
             .background(background(pressed: configuration.isPressed))
-            .overlay {
-                if kind != .tiny {
-                    Capsule().stroke(stroke, lineWidth: 1)
-                }
-            }
             .clipShape(Capsule())
             .opacity(configuration.isPressed ? 0.85 : 1)
             .focusable(false)
@@ -158,7 +186,7 @@ struct StampButton: ButtonStyle {
 
     private var foreground: Color {
         if kind == .tiny && !selected { return Palette.mute }
-        return filled ? Palette.filamentOn : Palette.ink.opacity(kind == .ghost ? 0.62 : 1)
+        return filled ? Palette.filamentOn : Palette.ink.opacity(kind == .ghost ? 0.85 : 1)
     }
 
     private func background(pressed: Bool) -> Color {
@@ -168,12 +196,7 @@ struct StampButton: ButtonStyle {
         if kind == .tiny {
             return .clear
         }
-        return Palette.panel
-    }
-
-    private var stroke: Color {
-        if filled { return Palette.filament }
-        return Palette.ink.opacity(kind == .ghost ? 0.14 : 0.08)
+        return Palette.ink.opacity(pressed ? 0.12 : 0.08)
     }
 }
 

@@ -1687,7 +1687,7 @@ struct UnmatchedView: View {
             LazyVStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Inbox")
-                        .font(.relayUI(13, weight: .semibold))
+                        .font(.relayDisplay(15, weight: .bold))
                         .foregroundStyle(Palette.ink)
                     Text(session.unmatchedItems.isEmpty ? "None" : "\(session.unmatchedItems.count)")
                         .font(.relayUI(12))
@@ -1700,6 +1700,7 @@ struct UnmatchedView: View {
                         .font(.relayUI(12))
                         .foregroundStyle(Palette.mute)
                         .padding(.horizontal, 8)
+                        .sectionCard()
                 }
                 ForEach(session.unmatchedItems) { item in
                     VStack(alignment: .leading, spacing: 6) {
@@ -1743,9 +1744,12 @@ struct UnmatchedView: View {
                                 .buttonStyle(ListAction())
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
-                    .background(session.detailSelection == .item(item.id) ? Palette.filament.opacity(0.08) : Color.clear)
+                    .padding(14)
+                    .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(session.detailSelection == .item(item.id) ? Palette.badge : .clear, lineWidth: 2)
+                    )
                 }
                 if session.dismissedCount > 0 {
                     Button("Restore \(session.dismissedCount) dismissed") { session.restoreDismissed() }
@@ -1766,11 +1770,6 @@ struct NewProjectSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New project")
-                .font(.relayDisplay(22, weight: .medium))
-            Text("Name the project, then add one or more local checkouts.")
-                .font(.relayUI(13))
-                .foregroundStyle(Palette.mute)
             TextField("Project name", text: $session.newProjectName)
                 .textFieldStyle(.plain)
                 .font(.relayUI(13))
@@ -1784,16 +1783,20 @@ struct NewProjectSheet: View {
                     .buttonStyle(StampButton(kind: .accent))
             }
         }
-        .padding(24)
+        .padding(20)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "New project", subtitle: "Name the project, then add one or more local checkouts.")
+        }
         .frame(width: 420)
+        .background(Palette.desk)
     }
 }
 
 struct AboutSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Harbor")
-                .font(.relayDisplay(24, weight: .medium))
             Text("Tracks GitHub projects locally and on origin, and files matched mail and chat onto each project. Reads, never sends.")
                 .font(.relayUI(13))
                 .foregroundStyle(Palette.mute)
@@ -1802,10 +1805,19 @@ struct AboutSheet: View {
                     .buttonStyle(StampButton(kind: .ghost))
                 Button("Coffee") { NSWorkspace.shared.open(HarborLinks.coffee) }
                     .buttonStyle(StampButton(kind: .ghost))
+                Spacer()
+                Button("Close") { dismiss() }
+                    .buttonStyle(StampButton(kind: .accent))
+                    .keyboardShortcut(.cancelAction)
             }
         }
-        .padding(24)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "Harbor")
+        }
         .frame(width: 420)
+        .background(Palette.desk)
     }
 }
 
@@ -1814,11 +1826,12 @@ struct FeedbackSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Tell Harbor")
-                .font(.relayDisplay(22, weight: .medium))
             TextEditor(text: $session.shell.feedbackDraft)
                 .font(.relayUI(13))
+                .scrollContentBackground(.hidden)
+                .padding(8)
                 .frame(height: 140)
+                .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             HStack {
                 Button("Open GitHub issue") {
                     let title = session.shell.feedbackDraft.split(separator: "\n").first.map(String.init) ?? "from Harbor"
@@ -1836,7 +1849,11 @@ struct FeedbackSheet: View {
                     .buttonStyle(StampButton(kind: .ghost))
             }
         }
-        .padding(24)
+        .padding(20)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "Tell Harbor")
+        }
         .frame(width: 460)
+        .background(Palette.desk)
     }
 }

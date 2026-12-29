@@ -21,12 +21,6 @@ struct ChannelConnectionsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Connections")
-                .font(.relayDisplay(24, weight: .medium))
-                .foregroundStyle(Palette.ink)
-            Text("Harbor reads Mail, Gmail, Slack, Teams, Grok, Jira, and Trello. Secrets stay in Keychain. Nothing is sent.")
-                .font(.relayUI(12))
-                .foregroundStyle(Palette.mute)
             Button("Set up Slack, Jira, and Trello") {
                 showOnboarding = true
             }
@@ -58,6 +52,9 @@ struct ChannelConnectionsSheet: View {
             }
         }
         .padding(20)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "Connections", subtitle: "Harbor reads Mail, Gmail, Slack, Teams, Grok, Jira, and Trello. Secrets stay in Keychain. Nothing is sent.")
+        }
         .frame(width: 580, height: 920)
         .background(Palette.desk)
         .onAppear { refreshStatus() }
@@ -325,7 +322,7 @@ struct ChannelConnectionsSheet: View {
             HStack(spacing: 8) {
                 StatusBead(live: state.connected)
                 Text(name)
-                    .font(.relayUI(13, weight: .medium))
+                    .font(.relayDisplay(15, weight: .bold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
                 Text(state.title)
@@ -338,11 +335,7 @@ struct ChannelConnectionsSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous)
-                .strokeBorder(Palette.line, lineWidth: 1)
-        )
+        .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name), \(state.title)")
     }
