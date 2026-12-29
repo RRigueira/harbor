@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The window no longer freezes while SSH hosts and repositories refresh, and pull requests and branches stay visible during a rescan.
 - First Harbor build: project list, worktrees, pull requests, branches, tasks, and connection screens.
 - Connections can store read-only Jira Cloud, Jira Data Center, Trello, and Miro credentials in Keychain.
 - Onboarding walks through Slack, Jira, Trello, and Miro and stays reachable from Connections.

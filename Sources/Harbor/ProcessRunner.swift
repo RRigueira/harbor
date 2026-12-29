@@ -28,6 +28,16 @@ enum ProcessRunner {
         return nil
     }
 
+    /// Runs blocking subprocess work on a GCD thread, so neither the main actor
+    /// nor the Swift concurrency pool waits on it.
+    static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+
     static func run(_ executable: String, arguments: [String], timeout: TimeInterval = 12, currentDirectory: URL? = nil, extraEnvironment: [String: String] = [:]) -> CommandResult {
         run(URL(fileURLWithPath: executable), arguments: arguments, timeout: timeout, currentDirectory: currentDirectory, extraEnvironment: extraEnvironment)
     }

@@ -229,13 +229,8 @@ final class HarborSession {
             }
             await self.loadMatchedChannelItems()
             if let selected = await MainActor.run(body: { self.selectedProject }) {
-                let updated = GitStateService.refresh(selected)
-                await MainActor.run {
-                    if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
-                        self.projects[index] = updated
-                    }
-                    self.loadLocalAI()
-                }
+                await self.refreshRepos([selected])
+                await MainActor.run { self.loadLocalAI() }
             } else if let overviewRepos = await MainActor.run(body: { self.selectedUserProject.map { self.repos(in: $0) } }) {
                 await self.refreshRepos(overviewRepos)
             }
@@ -247,14 +242,9 @@ final class HarborSession {
 
     func refreshSelected() {
         if let project = selectedProject {
-            Task.detached {
-                let updated = GitStateService.refresh(project)
-                await MainActor.run {
-                    if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
-                        self.projects[index] = updated
-                    }
-                    self.loadLocalAI()
-                }
+            Task {
+                await refreshRepos([project])
+                loadLocalAI()
             }
             return
         }
@@ -467,7 +457,9 @@ final class HarborSession {
             }
             byId[repo.id] = repo
         }
-        return byId.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        return byId.values
+            .map { keepingGitState($0) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     func beginNewTask() {
@@ -1070,43 +1062,68 @@ final class HarborSession {
     }
 
     private func probeSSH(hosts: [SSHHost]) async {
-        let githubHosts = hosts.filter(\.looksLikeGitHub)
-        var probes: [SSHProbe] = []
-        for host in githubHosts.prefix(8) {
-            probes.append(GitHubProbe.probe(alias: host.primaryAlias, hostname: host.hostName ?? "github.com"))
+        let githubHosts = Array(hosts.filter(\.looksLikeGitHub).prefix(8))
+        let probes = await ProcessRunner.offMain {
+            githubHosts.map { GitHubProbe.probe(alias: $0.primaryAlias, hostname: $0.hostName ?? "github.com") }
         }
-        let username = probes.first(where: { $0.reachable })?.username
-        await MainActor.run {
-            self.probes = probes
-            if let username {
-                for index in self.projects.indices where self.projects[index].account == nil {
-                    self.projects[index].account = username
-                }
+        self.probes = probes
+        if let username = probes.first(where: { $0.reachable })?.username {
+            for index in projects.indices where projects[index].account == nil {
+                projects[index].account = username
             }
         }
     }
 
     private func refreshRepos(_ repos: [TrackedProject]) async {
         for project in repos {
-            let updated = GitStateService.refresh(project)
-            await MainActor.run {
-                if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
-                    self.projects[index] = updated
-                }
-            }
+            let updated = await ProcessRunner.offMain { GitStateService.refresh(project) }
+            applyGitState(updated)
         }
     }
 
     private func refreshRemaining(_ built: [TrackedProject]) async {
-        let selectedId = await MainActor.run { self.selectedProjectId }
-        for project in built where project.id != selectedId {
-            let updated = GitStateService.refresh(project)
-            await MainActor.run {
-                if let index = self.projects.firstIndex(where: { $0.id == updated.id }) {
-                    self.projects[index] = updated
-                }
-            }
+        let selectedId = selectedProjectId
+        await refreshRepos(built.filter { $0.id != selectedId })
+    }
+
+    /// Copies only what git and gh report. The project may have changed on the
+    /// main actor while the commands were running.
+    private func applyGitState(_ updated: TrackedProject) {
+        guard let index = projects.firstIndex(where: { $0.id == updated.id }) else { return }
+        var project = projects[index]
+        project.worktrees = updated.worktrees
+        project.localBranches = updated.localBranches
+        project.originBranches = updated.originBranches
+        project.defaultBranch = updated.defaultBranch
+        project.pullRequests = updated.pullRequests
+        project.statusNote = updated.statusNote
+        project.lastRefresh = updated.lastRefresh
+        project.stale = updated.stale
+        for position in project.checkouts.indices {
+            guard let fresh = updated.checkouts.first(where: { $0.path == project.checkouts[position].path }) else { continue }
+            project.checkouts[position] = fresh
         }
+        projects[index] = project
+    }
+
+    /// A rescan only reads the checkout folders. Keep the last git and gh
+    /// results on screen until the next refresh replaces them.
+    private func keepingGitState(_ scanned: TrackedProject) -> TrackedProject {
+        guard let previous = projects.first(where: { $0.id == scanned.id }) else { return scanned }
+        var project = scanned
+        project.worktrees = previous.worktrees
+        project.localBranches = previous.localBranches
+        project.originBranches = previous.originBranches
+        project.defaultBranch = previous.defaultBranch ?? scanned.defaultBranch
+        project.pullRequests = previous.pullRequests
+        project.statusNote = previous.statusNote
+        project.lastRefresh = previous.lastRefresh
+        project.account = previous.account ?? scanned.account
+        for position in project.checkouts.indices {
+            guard let old = previous.checkouts.first(where: { $0.path == project.checkouts[position].path }) else { continue }
+            project.checkouts[position].dirty = old.dirty
+        }
+        return project
     }
 
     private func trackedProject(from checkout: DiscoveredCheckout, hosts: [SSHHost], accounts: [GitHubAccount]) -> TrackedProject? {
