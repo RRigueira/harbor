@@ -407,6 +407,7 @@ struct ProjectCanvas: View {
     @FocusState private var noteTitleFocused: Bool
     @State private var noteEditorController = NoteEditorController()
     @State private var showsAssetForm = false
+    @State private var dropTargeted = false
 
     var body: some View {
         Group {
@@ -434,6 +435,31 @@ struct ProjectCanvas: View {
         }
         .onChange(of: session.noteTitleFocus) { _, _ in
             noteTitleFocused = true
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard session.openProject != nil else { return false }
+            session.addDropped(urls)
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted, let project = session.openProject {
+                Text("Drop to add to \(project.name)")
+                    .font(.relayDisplay(18, weight: .bold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Palette.desk.opacity(0.85))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Palette.filament, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                            .padding(12)
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+        .alert("Some files could not be copied", isPresented: Binding(get: { session.dropFailure != nil }, set: { if !$0 { session.dropFailure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.dropFailure ?? "")
         }
     }
 
@@ -826,7 +852,7 @@ struct ProjectCanvas: View {
                 .padding(.horizontal, 8)
             }
             if session.projectAssets.isEmpty {
-                emptyNote("No related assets or links yet.")
+                emptyNote("No files or links yet. Drop files here to add them.")
             }
             ForEach(session.projectAssets) { asset in
                 Button {

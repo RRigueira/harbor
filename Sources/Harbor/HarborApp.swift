@@ -50,5 +50,8 @@ struct HarborApp: App {
                 Button("Open diagnostics folder") { Diagnostics.openFolder() }
             }
         }
+        Settings {
+            HarborSettingsView()
+        }
     }
 }

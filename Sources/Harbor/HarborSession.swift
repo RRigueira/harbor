@@ -92,6 +92,7 @@ final class HarborSession {
     @ObservationIgnored private var workLoad: Task<Void, Never>?
     @ObservationIgnored private var workProjectId: String?
     var mailRules: [ProjectMailRule] = []
+    var dropFailure: String?
     var newMailRule = ""
     var workSources: [WorkSource] = []
     var workItems: [WorkItem] = []
@@ -663,8 +664,43 @@ final class HarborSession {
         loadProjectAssets()
     }
 
+    /// Files are copied into Harbor's folder; a dragged web address is kept as a link.
+    func addDropped(_ urls: [URL]) {
+        guard let project = openProject else { return }
+        Task {
+            var failed: [String] = []
+            for url in urls {
+                var title = url.lastPathComponent
+                var target = url.absoluteString
+                if url.isFileURL {
+                    do {
+                        target = try await ProcessRunner.offMain {
+                            Result { try HarborFiles.store(url, project: project.name).path }
+                        }.get()
+                    } catch {
+                        failed.append("\(title): \(error.localizedDescription)")
+                        continue
+                    }
+                } else {
+                    title = url.host() ?? target
+                }
+                store.upsert(ProjectAsset(id: UUID().uuidString, projectId: project.id, title: title, target: target, createdAt: Date()))
+            }
+            // Show where they went.
+            selectUserProject(id: project.id)
+            selectTab(.files)
+            loadProjectAssets()
+            dropFailure = failed.isEmpty ? nil : failed.joined(separator: "\n")
+        }
+    }
+
     func removeProjectAsset(_ asset: ProjectAsset) {
         store.deleteAsset(id: asset.id)
+        // Harbor's own copy goes to the Trash. A linked original is left alone.
+        let file = URL(fileURLWithPath: asset.target)
+        if asset.target.hasPrefix("/"), HarborFiles.holds(file) {
+            try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+        }
         if detailSelection == .asset(asset.id) {
             detailSelection = nil
         }
