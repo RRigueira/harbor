@@ -21,12 +21,13 @@ enum GitStateService {
             return copy
         }
         let prs = pullRequests(project: project)
-        next.pullRequests = prs.items
-        if let note = prs.note {
-            next.statusNote = note
-        } else {
-            next.statusNote = nil
+        next.statusNote = prs.note
+        guard let items = prs.items else {
+            // Keep the last list that loaded, marked as old.
+            next.stale = true
+            return next
         }
+        next.pullRequests = items
         next.lastRefresh = Date()
         next.stale = false
         return next
@@ -116,9 +117,9 @@ enum GitStateService {
         }
     }
 
-    static func pullRequests(project: TrackedProject) -> (items: [PullRequestInfo], note: String?) {
+    static func pullRequests(project: TrackedProject) -> (items: [PullRequestInfo]?, note: String?) {
         guard let gh = ProcessRunner.findExecutable("gh") else {
-            return ([], "Install GitHub CLI to load pull requests.")
+            return (nil, "Install GitHub CLI to load pull requests.")
         }
         var env: [String: String] = [:]
         if project.hostname != "github.com" {
@@ -138,7 +139,7 @@ enum GitStateService {
         )
         guard result.ok, let data = result.stdout.data(using: .utf8) else {
             let err = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ([], err.isEmpty ? "Could not load pull requests." : err)
+            return (nil, err.isEmpty ? "Could not load pull requests." : err)
         }
         struct Row: Decodable {
             var number: Int
@@ -151,7 +152,9 @@ enum GitStateService {
             var isDraft: Bool
             struct Author: Decodable { var login: String? }
         }
-        let rows = (try? JSONDecoder().decode([Row].self, from: data)) ?? []
+        guard let rows = try? JSONDecoder().decode([Row].self, from: data) else {
+            return (nil, "Could not read the pull request list from gh.")
+        }
         return (rows.map {
             PullRequestInfo(
                 number: $0.number,

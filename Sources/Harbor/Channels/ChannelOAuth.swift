@@ -61,8 +61,9 @@ enum ChannelOAuth {
         ChannelSecrets.save(tokens.access, account: ChannelSecrets.teamsAccess)
     }
 
-    static func refreshGmailAccess() async throws -> String {
-        if let access = ChannelSecrets.token(ChannelSecrets.gmailAccess) {
+    /// `force` skips the stored access token, which Google expires after an hour.
+    static func refreshGmailAccess(force: Bool = false) async throws -> String {
+        if !force, let access = ChannelSecrets.token(ChannelSecrets.gmailAccess) {
             return access
         }
         guard let refresh = ChannelSecrets.token(ChannelSecrets.gmailRefresh) else {
@@ -180,6 +181,10 @@ enum ChannelOAuth {
     }
 }
 
+private final class ConnectionTarget: @unchecked Sendable {
+    weak var server: LoopbackServer?
+}
+
 private final class LoopbackServer: @unchecked Sendable {
     let port: UInt16
     private let listener: NWListener
@@ -187,22 +192,31 @@ private final class LoopbackServer: @unchecked Sendable {
     private let lock = NSLock()
 
     init() throws {
-        let listener = try NWListener(using: .tcp, on: .any)
+        // Only this Mac may answer the sign-in.
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let listener = try NWListener(using: parameters, on: .any)
         self.listener = listener
-        listener.start(queue: .global(qos: .userInitiated))
-        var waited = 0
-        while listener.port == nil, waited < 40 {
-            usleep(50_000)
-            waited += 1
+        let settled = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { state in
+            switch state {
+            case .ready, .failed, .cancelled: settled.signal()
+            default: break
+            }
         }
-        guard let nwPort = listener.port else {
+        // The handler must be set before start, or the listener fails.
+        let target = ConnectionTarget()
+        listener.newConnectionHandler = { target.server?.handle($0) }
+        listener.start(queue: .global(qos: .userInitiated))
+        guard settled.wait(timeout: .now() + 2) == .success,
+              case .ready = listener.state,
+              let nwPort = listener.port, nwPort.rawValue != 0
+        else {
             listener.cancel()
             throw ChannelOAuthError.listenFailed
         }
         self.port = nwPort.rawValue
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.handle(connection)
-        }
+        target.server = self
     }
 
     func waitForCode() async throws -> String {
@@ -210,6 +224,10 @@ private final class LoopbackServer: @unchecked Sendable {
             lock.lock()
             self.continuation = continuation
             lock.unlock()
+            // Closing the browser tab sends nothing back.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 300) { [weak self] in
+                self?.takeContinuation()?.resume(throwing: ChannelOAuthError.cancelled)
+            }
         }
     }
 
@@ -217,7 +235,15 @@ private final class LoopbackServer: @unchecked Sendable {
         listener.cancel()
     }
 
-    private func handle(_ connection: NWConnection) {
+    private func takeContinuation() -> CheckedContinuation<String, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        let pending = continuation
+        continuation = nil
+        return pending
+    }
+
+    fileprivate func handle(_ connection: NWConnection) {
         connection.start(queue: .global(qos: .userInitiated))
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, _, _ in
             guard let self else { return }
@@ -237,10 +263,7 @@ private final class LoopbackServer: @unchecked Sendable {
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
                 connection.cancel()
             })
-            self.lock.lock()
-            let pending = self.continuation
-            self.continuation = nil
-            self.lock.unlock()
+            let pending = self.takeContinuation()
             if let code {
                 pending?.resume(returning: code)
             } else {

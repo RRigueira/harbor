@@ -29,7 +29,11 @@ enum SlackIngestor {
         var notes: [String] = []
         for entry in tokens {
             do {
-                items.append(contentsOf: try await fetch(token: entry.token, since: since))
+                let result = try await fetch(token: entry.token, since: since)
+                items.append(contentsOf: result.items)
+                if result.skipped > 0 {
+                    notes.append("\(entry.teamHint): \(result.skipped) conversations could not be read and will be tried again.")
+                }
             } catch {
                 notes.append("\(entry.teamHint): \(error.localizedDescription)")
             }
@@ -37,7 +41,7 @@ enum SlackIngestor {
         return (items, notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
-    private static func fetch(token: String, since: [String: Date]) async throws -> [ChannelItem] {
+    private static func fetch(token: String, since: [String: Date]) async throws -> (items: [ChannelItem], skipped: Int) {
         let auth = try await slack(path: "auth.test", token: token)
         guard (auth["ok"] as? Bool) == true else {
             throw ChannelHTTPError.api((auth["error"] as? String) ?? "Slack auth.test failed.")
@@ -60,48 +64,65 @@ enum SlackIngestor {
         }
 
         var items: [ChannelItem] = []
-        for channel in channels {
+        var skipped = 0
+        // A random order, so a rate limit does not always cut off the same channels.
+        let order = channels.shuffled()
+        for (position, channel) in order.enumerated() {
             guard let id = channel["id"] as? String else { continue }
-            let name = conversationName(channel)
             let newest = since["\(team)/\(id)"]
-            let start = ChannelText.backfillStart
-            let oldest = String(Int(max(start, newest?.addingTimeInterval(-threadLookback) ?? start).timeIntervalSince1970))
-            let after = newest?.timeIntervalSince1970 ?? 0
-            var found: [ChannelItem] = []
-            var complete = true
-            var historyCursor: String?
-            for _ in 0..<6 {
-                var path = "conversations.history?channel=\(id)&limit=200&oldest=\(oldest)"
-                if let historyCursor, !historyCursor.isEmpty {
-                    path += "&cursor=\(historyCursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? historyCursor)"
+            do {
+                if let found = try await messages(in: channel, id: id, team: team, token: token, newest: newest) {
+                    items.append(contentsOf: found)
+                } else {
+                    skipped += 1
                 }
-                let json = try await slack(path: path, token: token)
-                guard (json["ok"] as? Bool) == true else {
-                    complete = false
-                    break
-                }
-                for message in ChannelHTTP.array(json["messages"]) {
-                    let ts = message["ts"] as? String
-                    if Double(ts ?? "") ?? .infinity > after {
-                        found.append(item(from: message, channelId: id, name: name, team: team))
-                    }
-                    let replies = (message["reply_count"] as? Int) ?? 0
-                    let latest = (message["latest_reply"] as? String).flatMap(Double.init) ?? .infinity
-                    guard replies > 0, latest > after, let ts else { continue }
-                    let repliesAfter = newest.map { String($0.timeIntervalSince1970) } ?? oldest
-                    if let newReplies = try await thread(channelId: id, ts: ts, name: name, team: team, token: token, oldest: repliesAfter) {
-                        found.append(contentsOf: newReplies)
-                    } else {
-                        complete = false
-                    }
-                }
-                historyCursor = (json["response_metadata"] as? [String: Any])?["next_cursor"] as? String
-                if historyCursor == nil || historyCursor?.isEmpty == true { break }
+            } catch ChannelHTTPError.http(429, _) {
+                // The rest would be refused too.
+                skipped += order.count - position
+                break
+            } catch {
+                skipped += 1
             }
-            // Keeping part of a channel would move its newest date past what failed.
-            if complete { items.append(contentsOf: found) }
         }
-        return items
+        return (items, skipped)
+    }
+
+    /// Everything new in one conversation, or nil when part of it could not be read.
+    /// Keeping only part would move the newest stored date past what was missed.
+    private static func messages(in channel: [String: Any], id: String, team: String, token: String, newest: Date?) async throws -> [ChannelItem]? {
+        let name = conversationName(channel)
+        let start = ChannelText.backfillStart
+        let oldest = String(Int(max(start, newest?.addingTimeInterval(-threadLookback) ?? start).timeIntervalSince1970))
+        let after = newest?.timeIntervalSince1970 ?? 0
+        var found: [ChannelItem] = []
+        var cursor = ""
+        repeat {
+            let json = try await slack(path: "conversations.history?channel=\(id)&limit=200&oldest=\(oldest)\(page(cursor))", token: token)
+            guard (json["ok"] as? Bool) == true else { return nil }
+            for message in ChannelHTTP.array(json["messages"]) {
+                let ts = message["ts"] as? String
+                if Double(ts ?? "") ?? .infinity > after {
+                    found.append(item(from: message, channelId: id, name: name, team: team))
+                }
+                let replies = (message["reply_count"] as? Int) ?? 0
+                let latest = (message["latest_reply"] as? String).flatMap(Double.init) ?? .infinity
+                guard replies > 0, latest > after, let ts else { continue }
+                let repliesAfter = newest.map { String($0.timeIntervalSince1970) } ?? oldest
+                guard let newReplies = try await thread(channelId: id, ts: ts, name: name, team: team, token: token, oldest: repliesAfter) else { return nil }
+                found.append(contentsOf: newReplies)
+            }
+            cursor = nextCursor(json)
+        } while !cursor.isEmpty
+        return found
+    }
+
+    private static func nextCursor(_ json: [String: Any]) -> String {
+        (json["response_metadata"] as? [String: Any])?["next_cursor"] as? String ?? ""
+    }
+
+    private static func page(_ cursor: String) -> String {
+        guard !cursor.isEmpty else { return "" }
+        return "&cursor=\(cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? cursor)"
     }
 
     /// The person's name, or nil when Slack will not say.
@@ -255,13 +276,18 @@ enum SlackIngestor {
     }
 
     private static func thread(channelId: String, ts: String, name: String, team: String, token: String, oldest: String) async throws -> [ChannelItem]? {
-        let path = "conversations.replies?channel=\(channelId)&ts=\(ts)&limit=200&oldest=\(oldest)"
-        let json = try await slack(path: path, token: token)
-        guard (json["ok"] as? Bool) == true else { return nil }
-        // Slack returns the parent message whatever `oldest` says.
-        return ChannelHTTP.array(json["messages"]).filter { $0["ts"] as? String != ts }.map {
-            item(from: $0, channelId: channelId, name: name, team: team)
-        }
+        var found: [ChannelItem] = []
+        var cursor = ""
+        repeat {
+            let json = try await slack(path: "conversations.replies?channel=\(channelId)&ts=\(ts)&limit=200&oldest=\(oldest)\(page(cursor))", token: token)
+            guard (json["ok"] as? Bool) == true else { return nil }
+            // Slack returns the parent message whatever `oldest` says.
+            found += ChannelHTTP.array(json["messages"]).filter { $0["ts"] as? String != ts }.map {
+                item(from: $0, channelId: channelId, name: name, team: team)
+            }
+            cursor = nextCursor(json)
+        } while !cursor.isEmpty
+        return found
     }
 
     private static func item(from message: [String: Any], channelId: String, name: String, team: String) -> ChannelItem {

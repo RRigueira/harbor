@@ -9,8 +9,12 @@ enum GmailIngestor {
         }
         do {
             let token = try await ChannelOAuth.refreshGmailAccess()
-            let items = try await fetch(token: token)
-            return (items, nil)
+            do {
+                return (try await fetch(token: token), nil)
+            } catch ChannelHTTPError.http(401, _) {
+                let fresh = try await ChannelOAuth.refreshGmailAccess(force: true)
+                return (try await fetch(token: fresh), nil)
+            }
         } catch {
             return ([], error.localizedDescription)
         }

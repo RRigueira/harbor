@@ -33,6 +33,7 @@ final class HarborSession {
     private(set) var unmatchedItems: [ChannelItem] = []
     private(set) var dismissedCount = 0
     var pendingDelete: PendingDelete?
+    @ObservationIgnored private var channelImport: Task<Void, Never>?
     private(set) var storeUnavailable = false
     private(set) var openTaskCounts: [String: Int] = [:]
     var tasks: [ProjectTask] = []
@@ -239,11 +240,10 @@ final class HarborSession {
                 self.scanNote = built.isEmpty
                     ? "No GitHub checkouts found in the default folders."
                     : "Found \(built.count) local checkouts."
-                self.isRefreshing = false
                 self.loadLocalAI()
                 self.loadProjectAI()
             }
-            await self.loadMatchedChannelItems()
+            await self.startChannelImport()
             if let selected = await MainActor.run(body: { self.selectedProject }) {
                 await self.refreshRepos([selected])
                 await MainActor.run { self.loadLocalAI() }
@@ -253,6 +253,7 @@ final class HarborSession {
             await self.probeSSH(hosts: hosts)
             let added = await MainActor.run { self.projects }
             await self.refreshRemaining(added)
+            await MainActor.run { self.isRefreshing = false }
         }
     }
 
@@ -757,6 +758,15 @@ final class HarborSession {
         Task {
             await ChannelBridge.restoreDismissed()
             items = await ChannelBridge.cachedItems()
+        }
+    }
+
+    /// One import at a time; a slow one does not hold up git or pull requests.
+    private func startChannelImport() {
+        guard channelImport == nil else { return }
+        channelImport = Task {
+            await loadMatchedChannelItems()
+            channelImport = nil
         }
     }
 

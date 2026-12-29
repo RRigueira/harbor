@@ -192,6 +192,7 @@ final class HarborStore: @unchecked Sendable {
             exec("CREATE TABLE IF NOT EXISTS user_project_secrets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, file_name TEXT, created_at REAL NOT NULL)")
             // Kept apart from items, so importing a message again cannot bring it back.
             exec("CREATE TABLE IF NOT EXISTS dismissed (id TEXT PRIMARY KEY)")
+            exec("CREATE TABLE IF NOT EXISTS grok_pending (id TEXT PRIMARY KEY)")
             addAssetChannelColumnIfNeeded()
             addNoteRTFColumnIfNeeded()
         }
@@ -281,6 +282,25 @@ final class HarborStore: @unchecked Sendable {
         queue.sync {
             _ = exec("UPDATE items SET project_ids = COALESCE((SELECT other.project_ids FROM items other WHERE other.source = 'slack' AND other.conversation_id = items.conversation_id AND other.received_at = items.received_at AND other.project_ids <> '' LIMIT 1), '') WHERE source = 'slack' AND project_ids = ''")
             _ = exec("DELETE FROM items WHERE source = 'slack' AND EXISTS (\(twin) AND length(other.id) > length(items.id))")
+        }
+    }
+
+    func setGrokPending(_ pending: Bool, itemId: String) {
+        queue.sync {
+            _ = exec(pending ? "INSERT OR IGNORE INTO grok_pending (id) VALUES (?)" : "DELETE FROM grok_pending WHERE id = ?", bind: [itemId])
+        }
+    }
+
+    func grokPendingIds() -> Set<String> {
+        queue.sync {
+            Set(query("SELECT id FROM grok_pending", bind: []) { stmt in string(stmt, 0) })
+        }
+    }
+
+    /// Changes only the shown text, leaving the projects as they are now.
+    func updateText(of item: ChannelItem) {
+        queue.sync {
+            _ = exec("UPDATE items SET author = ?, title = ?, body = ? WHERE id = ?", bind: [item.author, item.title, item.bodyText, item.id])
         }
     }
 

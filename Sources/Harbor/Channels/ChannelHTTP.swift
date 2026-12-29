@@ -65,20 +65,29 @@ enum ChannelHTTP {
     }
 
     private static func send(_ request: URLRequest) async throws -> Any {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 429 {
-            throw ChannelHTTPError.http(429, "Rate limited")
+        var attempt = 0
+        while true {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = response as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
+            if code == 429 {
+                let wait = http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 5
+                // A long wait would stall the whole import; leave it to the next refresh.
+                guard attempt < 2, wait <= 30 else { throw ChannelHTTPError.http(429, "Rate limited") }
+                attempt += 1
+                try await Task.sleep(for: .seconds(max(wait, 1)))
+                continue
+            }
+            guard (200..<300).contains(code) else {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                throw ChannelHTTPError.http(code, body)
+            }
+            if data.isEmpty { return [:] }
+            guard let json = try? JSONSerialization.jsonObject(with: data) else {
+                throw ChannelHTTPError.decode
+            }
+            return json
         }
-        guard (200..<300).contains(code) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            throw ChannelHTTPError.http(code, body)
-        }
-        if data.isEmpty { return [:] }
-        guard let json = try? JSONSerialization.jsonObject(with: data) else {
-            throw ChannelHTTPError.decode
-        }
-        return json
     }
 
     private static func escape(_ value: String) -> String {

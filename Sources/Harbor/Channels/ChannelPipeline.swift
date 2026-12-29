@@ -46,11 +46,14 @@ actor ChannelPipeline {
         for var item in dedupe(ingested) where !known.contains(item.id) {
             let deterministic = ProjectMatcher.deterministic(item, projects: projects, store: store)
             item.projectIds = deterministic
-            if let grokKey, shouldAskGrok(deterministic: deterministic),
-               let grok = await GrokClassifier.classify(item: item, projects: projects, key: grokKey),
-               grok.confidence >= 0.75,
-               !grok.projectIds.isEmpty {
-                item.projectIds = grok.projectIds
+            if let grokKey, shouldAskGrok(deterministic: deterministic) {
+                if let grok = await GrokClassifier.classify(item: item, projects: projects, key: grokKey) {
+                    if grok.confidence >= 0.75, !grok.projectIds.isEmpty {
+                        item.projectIds = grok.projectIds
+                    }
+                } else {
+                    store.setGrokPending(true, itemId: item.id)
+                }
             }
             store.upsert(item)
         }
@@ -60,6 +63,10 @@ actor ChannelPipeline {
 
         store.removeDuplicateSlackItems()
         await nameSlackUsers()
+
+        if let grokKey {
+            await retryGrok(projects: projects, key: grokKey)
+        }
 
         // A repo added later, or pull requests loaded since, can place an item
         // that has no project. This stays local and never calls Grok.
@@ -96,7 +103,7 @@ actor ChannelPipeline {
                 item.bodyText = item.bodyText.replacingOccurrences(of: "<@\(userId)>", with: "<@\(userId)|\(name)>")
                 changed = true
             }
-            if changed { store.upsert(item) }
+            if changed { store.updateText(of: item) }
         }
     }
 
@@ -106,6 +113,23 @@ actor ChannelPipeline {
 
     func restoreDismissed() {
         store.restoreDismissed()
+    }
+
+    /// Asks again about items Grok did not answer for. Stops at the first failure.
+    private func retryGrok(projects: [TrackedProject], key: String) async {
+        let pending = store.grokPendingIds()
+        guard !pending.isEmpty else { return }
+        for item in store.items().filter({ pending.contains($0.id) && !$0.dismissed }).prefix(20) {
+            guard let grok = await GrokClassifier.classify(item: item, projects: projects, key: key) else { return }
+            // It may have been assigned by hand while Grok was answering.
+            guard store.grokPendingIds().contains(item.id) else { continue }
+            if grok.confidence >= 0.75, !grok.projectIds.isEmpty,
+               var current = store.items().first(where: { $0.id == item.id }) {
+                current.projectIds = grok.projectIds
+                store.upsert(current)
+            }
+            store.setGrokPending(false, itemId: item.id)
+        }
     }
 
     private func newestSlackDates(in items: [ChannelItem]) -> [String: Date] {
@@ -118,6 +142,7 @@ actor ChannelPipeline {
     }
 
     func assign(_ item: ChannelItem, to projectIds: [String], alwaysMap: Bool) {
+        store.setGrokPending(false, itemId: item.id)
         var next = item
         next.projectIds = projectIds
         store.upsert(next)

@@ -34,8 +34,7 @@ enum AppleMailIngestor {
         if let indexed = ingestEnvelopeIndex(afterRow: afterRow) {
             return indexed
         }
-        let started = Date()
-        return Batch(items: ingestEmlxWalk(modifiedSince: modifiedSince), scan: started)
+        return ingestEmlxWalk(modifiedSince: modifiedSince)
     }
 
     private static func mailRoot() -> URL {
@@ -68,6 +67,8 @@ enum AppleMailIngestor {
             return nil
         }
         defer { sqlite3_close(db) }
+        // Mail writes to this database while we read it.
+        sqlite3_busy_timeout(db, 2000)
 
         // An index with no messages is not in use; read the files instead.
         guard let top = maxRow(db) else { return nil }
@@ -80,7 +81,7 @@ enum AppleMailIngestor {
         LEFT JOIN addresses a ON m.sender = a.ROWID
         LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
         WHERE m.date_received >= ? AND m.ROWID > ?
-        ORDER BY m.date_received DESC
+        ORDER BY m.ROWID ASC
         LIMIT 800
         """
         var stmt: OpaquePointer?
@@ -90,16 +91,23 @@ enum AppleMailIngestor {
         sqlite3_bind_int64(stmt, 2, after)
 
         var wanted = Set<Int64>()
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
             wanted.insert(sqlite3_column_int64(stmt, 0))
+            step = sqlite3_step(stmt)
         }
+        // A busy or failed read is not the end of the mail; try again next time.
+        guard step == SQLITE_DONE else { return Batch() }
         sqlite3_reset(stmt)
         guard !wanted.isEmpty else { return Batch(row: top) }
 
         let bodies = emlxIndex(for: wanted)
         var items: [ChannelItem] = []
-        var readTo = top
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        // A full batch leaves more for the next refresh.
+        var readTo = wanted.count < 800 ? top : (wanted.max() ?? top)
+        step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
+            defer { step = sqlite3_step(stmt) }
             let rowid = sqlite3_column_int64(stmt, 0)
             let received = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1))
             let subject = column(stmt, 2)
@@ -142,7 +150,7 @@ enum AppleMailIngestor {
                 )
             )
         }
-        return Batch(items: items, row: readTo)
+        return Batch(items: items, row: step == SQLITE_DONE ? readTo : nil)
     }
 
     private static func maxRow(_ db: OpaquePointer) -> Int64? {
@@ -176,20 +184,29 @@ enum AppleMailIngestor {
         return map
     }
 
-    private static func ingestEmlxWalk(modifiedSince: Date?) -> [ChannelItem] {
+    private static func ingestEmlxWalk(modifiedSince: Date?) -> Batch {
+        let started = Date()
         let root = mailRoot()
         guard let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ) else { return [] }
+        ) else { return Batch() }
 
-        var items: [ChannelItem] = []
-        var seen = Set<String>()
+        var files: [(url: URL, date: Date)] = []
         for case let url as URL in enumerator {
             guard url.pathExtension == "emlx" else { continue }
             let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             guard date >= max(ChannelText.backfillStart, modifiedSince ?? .distantPast) else { continue }
+            files.append((url, date))
+        }
+        // Oldest first, so that stopping at the limit leaves only newer files.
+        files.sort { $0.date < $1.date }
+
+        var items: [ChannelItem] = []
+        var seen = Set<String>()
+        var readTo = started
+        for (url, date) in files {
             guard let parsed = parseEmlx(url) else { continue }
             if seen.contains(parsed.messageId) { continue }
             seen.insert(parsed.messageId)
@@ -207,9 +224,12 @@ enum AppleMailIngestor {
                     projectIds: []
                 )
             )
-            if items.count >= 800 { break }
+            if items.count >= 800 {
+                readTo = date
+                break
+            }
         }
-        return items.sorted { $0.receivedAt > $1.receivedAt }
+        return Batch(items: items.sorted { $0.receivedAt > $1.receivedAt }, scan: readTo)
     }
 
     private struct ParsedMail {
