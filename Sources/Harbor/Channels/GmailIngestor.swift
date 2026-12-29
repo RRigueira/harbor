@@ -100,6 +100,6 @@ enum GmailIngestor {
         let pad = (4 - base64.count % 4) % 4
         base64.append(String(repeating: "=", count: pad))
         guard let data = Data(base64Encoded: base64) else { return nil }
-        return String(data: data, encoding: .utf8)
+        return MIMEMessage.string(data, charset: nil)
     }
 }

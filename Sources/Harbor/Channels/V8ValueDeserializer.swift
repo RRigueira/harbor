@@ -36,7 +36,7 @@ enum SlackCacheValue {
     var int: Int? {
         switch self {
         case .int(let value): return Int(value)
-        case .double(let value): return Int(value)
+        case .double(let value): return Int(exactly: value.rounded(.towardZero))
         case .string(let value): return Int(value)
         default: return nil
         }
@@ -72,7 +72,7 @@ enum V8ValueDeserializer {
         var version: UInt64 = 0
         var objects: [Box] = []
         var depth = 0
-        let maxDepth = 4000
+        let maxDepth = 500
 
         mutating func readValue() throws -> SlackCacheValue {
             if peekByte() == 0xFF {
@@ -212,6 +212,10 @@ enum V8ValueDeserializer {
         mutating func readDenseArray() throws -> SlackCacheValue {
             let id = newId()
             let count = try length()
+            // Every element takes at least one byte.
+            guard count <= data.count - pos else {
+                throw SlackDesktopCacheError.decode("V8 array is longer than the input.")
+            }
             var items: [SlackCacheValue] = []
             items.reserveCapacity(count)
             objects[id].value = .array(items)
@@ -385,7 +389,11 @@ enum V8ValueDeserializer {
         }
 
         mutating func length() throws -> Int {
-            Int(try SnappyBlock.varint(data, pos: &pos))
+            let value = try SnappyBlock.varint(data, pos: &pos)
+            guard value <= UInt64(UInt32.max) else {
+                throw SlackDesktopCacheError.decode("V8 length is out of range.")
+            }
+            return Int(value)
         }
 
         mutating func double() throws -> Double {
@@ -398,7 +406,7 @@ enum V8ValueDeserializer {
         }
 
         mutating func take(_ length: Int) throws -> Data {
-            guard length >= 0, pos + length <= data.count else {
+            guard length >= 0, length <= data.count - pos else {
                 throw SlackDesktopCacheError.decode("V8 value runs past the input.")
             }
             let slice = data[pos..<(pos + length)]

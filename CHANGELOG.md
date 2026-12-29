@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Mail text is decoded, every repo can be assigned from Unmatched, pull requests with the same number no longer collide, and damaged Slack cache data is skipped instead of crashing.
 - New look: a coloured sidebar, a colour for each project, a large project header, pill tabs and cards on the overview.
 - Half-typed fields and AI sessions no longer carry over to another project. AI sessions are found for folders with dots, underscores or spaces, linked git worktrees are recognised, and one refused Teams chat or channel no longer drops the rest.
 - Fixed Gmail and Microsoft sign-in and Gmail token refresh. Slack keeps what it could read when rate limited and follows every page. Mail catches up in batches instead of skipping. Failed Grok requests are retried. A slow import no longer holds back git and pull requests, and a failed `gh` call keeps the last list.

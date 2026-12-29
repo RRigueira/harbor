@@ -1261,10 +1261,13 @@ struct ProjectCanvas: View {
     }
 
     private func overviewPulls(_ repos: [TrackedProject]) -> some View {
-        let pulls = repos.flatMap { repo in repo.pullRequests.map { (repo, $0) } }
+        // Two repos can each have a pull request with the same number.
+        let pulls = repos.flatMap { repo in
+            repo.pullRequests.map { (id: "\(repo.id)#\($0.number)", repo: repo, pull: $0) }
+        }
         return VStack(alignment: .leading, spacing: 4) {
             overviewHeader("Pull requests", note: pulls.isEmpty ? "None" : "\(pulls.count) open", tab: .git)
-            ForEach(pulls.prefix(6), id: \.1.number) { repo, pull in
+            ForEach(pulls.prefix(6), id: \.id) { _, repo, pull in
                 Button {
                     session.detailSelection = .pull(repoId: repo.id, number: pull.number)
                 } label: {
@@ -1656,7 +1659,7 @@ struct DetailsPane: View {
                 Button("Open") { NSWorkspace.shared.open(url) }
                     .buttonStyle(ListAction(expands: true))
             }
-            ForEach(session.projects.prefix(6)) { project in
+            ForEach(session.projects) { project in
                 Button(project.title) { session.assign(item, to: project.id) }
                     .buttonStyle(ListAction(expands: true))
             }
@@ -1720,9 +1723,20 @@ struct UnmatchedView: View {
                         }
                         .buttonStyle(.plain)
                         HStack {
-                            ForEach(session.projects.prefix(6)) { project in
+                            ForEach(session.projects.prefix(4)) { project in
                                 Button(project.repo) { session.assign(item, to: project.id) }
                                     .buttonStyle(ListAction())
+                            }
+                            if session.projects.count > 4 {
+                                Menu("More") {
+                                    ForEach(session.projects.dropFirst(4)) { project in
+                                        Button(project.title) { session.assign(item, to: project.id) }
+                                    }
+                                }
+                                .menuStyle(.button)
+                                .buttonStyle(ListAction())
+                                .fixedSize()
+                                .accessibilityLabel("Assign to another repo")
                             }
                             Spacer()
                             Button("Dismiss") { session.dismiss(item) }

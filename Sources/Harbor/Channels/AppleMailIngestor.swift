@@ -244,46 +244,27 @@ enum AppleMailIngestor {
     private static func parseEmlx(_ url: URL) -> ParsedMail? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         guard let newline = data.firstIndex(of: 0x0A) else { return nil }
-        let payload = data.suffix(from: data.index(after: newline))
-        guard let raw = String(data: payload, encoding: .utf8) ?? String(data: payload, encoding: .isoLatin1) else {
-            return nil
+        var payload = data.suffix(from: data.index(after: newline))
+        // The first line is the length of the message; Mail's own data follows it.
+        if let length = Int(String(decoding: data[..<newline], as: UTF8.self).trimmingCharacters(in: .whitespaces)),
+           length > 0, length < payload.count {
+            payload = payload.prefix(length)
         }
+        guard let raw = String(data: payload, encoding: .isoLatin1) else { return nil }
         return parseRFC822(raw, fallbackId: url.path)
     }
 
     private static func parseRFC822(_ raw: String, fallbackId: String) -> ParsedMail {
-        let unfolded = unfold(raw)
-        let parts = unfolded.components(separatedBy: "\n\n")
-        let headerBlock = parts.first ?? unfolded
-        let bodyRaw = parts.dropFirst().joined(separator: "\n\n")
-        func header(_ name: String) -> String {
-            let prefix = name.lowercased() + ":"
-            for line in headerBlock.split(separator: "\n", omittingEmptySubsequences: false) {
-                if line.lowercased().hasPrefix(prefix) {
-                    return String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-                }
-            }
-            return ""
-        }
-        let messageId = header("Message-ID").trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
-        let body = ChannelText.stripHTML(String(bodyRaw.prefix(8000)))
+        let mail = MIMEMessage.parse(raw)
+        let messageId = mail.header("Message-ID").trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
         return ParsedMail(
             messageId: messageId.isEmpty ? fallbackId : messageId,
-            inReplyTo: header("In-Reply-To"),
-            from: header("From"),
-            subject: decodeHeader(header("Subject")),
-            date: parseDate(header("Date")),
-            body: body
+            inReplyTo: mail.header("In-Reply-To"),
+            from: mail.header("From"),
+            subject: mail.header("Subject"),
+            date: parseDate(mail.header("Date")),
+            body: String(mail.body.prefix(8000))
         )
-    }
-
-    private static func unfold(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\n[ \t]+", with: " ", options: .regularExpression)
-    }
-
-    private static func decodeHeader(_ value: String) -> String {
-        value
     }
 
     private static func parseDate(_ value: String) -> Date? {
