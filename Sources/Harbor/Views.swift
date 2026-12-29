@@ -497,6 +497,16 @@ struct ProjectCanvas: View {
 
     @ViewBuilder
     private var aiTab: some View {
+        // A project has no folder of its own, so each of its repos gets a field.
+        let repos = session.selectedProject.map { [$0] }
+            ?? session.selectedUserProject.map { session.repos(in: $0) } ?? []
+        ForEach(repos) { repo in
+            if let path = repo.primaryPath {
+                RepoContextCard(name: repo.title, path: path)
+                    .id(path)
+                    .sectionCard()
+            }
+        }
         if session.selectedProject != nil {
             sessionsList.sectionCard()
             skillsList.sectionCard()

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A context field on the AI tab: what you write there is read by every new AI session in the repo.
 - Messages can be copied, opened in full, or opened in Spark. Notes is its own tab again, and Info shows the messages.
 - A slimmer top bar, without the system title bar.
 - Mail from Spark: add a sender domain, address or words under a project's Settings, and only matching mail is imported into its Info tab.
