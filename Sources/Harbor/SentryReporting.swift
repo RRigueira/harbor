@@ -47,15 +47,13 @@ enum SentryReporting {
         SentrySDK.capture(message: redact(message))
     }
 
+    static func redactPaths(_ text: String, home: String = NSHomeDirectory()) -> String {
+        home.isEmpty ? text : text.replacingOccurrences(of: home, with: "~")
+    }
+
+    /// For one value sent to Sentry: no home path, and not too long.
     static func redact(_ text: String) -> String {
-        var out = text
-        let home = NSHomeDirectory()
-        if !home.isEmpty {
-            out = out.replacingOccurrences(of: home, with: "~")
-        }
-        if out.count > 1500 {
-            out = String(out.prefix(1500)) + "…"
-        }
-        return out
+        let out = redactPaths(text)
+        return out.count > 1500 ? String(out.prefix(1500)) + "…" : out
     }
 }

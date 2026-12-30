@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Studio look: a dark purple 210pt sidebar with a blue selected row, a purple accent for buttons and tabs, and bordered cards. Project colours stay on the project marks.
+- Buttons can be reached from the keyboard.
+- Feedback has a kind picker, an optional log, Copy report and a privacy note, and opens issues in the right repository. About shows the version and links to GitHub.
+- Builds use the hardened runtime and pick the team's signing certificate.
 - Fixed: Mail subjects are read as text, Slack history older than the desktop cache is still fetched, removing a project also deletes its tasks and moves its file copies to the Trash, removing a file row only trashes a copy Harbor made, and a CLAUDE.local.md that cannot be safely rewritten is left alone.
 - Drop files on a project to add them. Harbor keeps a copy in ~/.harbor, or in the folder chosen under Settings (⌘,).
 - A context field on the AI tab: what you write there is read by every new AI session in the repo.

@@ -15,7 +15,7 @@ struct ContentView: View {
                 mainBody
             }
         }
-        .background(Palette.desk)
+        .background(Palette.panel)
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.projectTint, session.openTint)
         .disabled(session.storeUnavailable)
@@ -24,7 +24,7 @@ struct ContentView: View {
                 StoreUnavailableView(session: session)
             }
         }
-        .tint(Palette.ink)
+        .tint(Palette.filament)
         .preferredColorScheme(appearance.colorScheme)
         .sheet(isPresented: $session.shell.showConnections) {
             ChannelBridge.connectionsSheet()
@@ -144,27 +144,32 @@ struct SidebarView: View {
     @Bindable var session: HarborSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable()
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
                 Text("Harbor")
-                    .font(.relayDisplay(18, weight: .bold))
+                    .font(.relayUI(19, weight: .heavy))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
                     session.beginNewProject()
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.railInk)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .focusEffectDisabled()
                 .help("New project")
                 .accessibilityLabel("New project")
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 38)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
 
             sidebarRow(
                 tint: ProjectTint(color: Palette.badge, on: .white),
@@ -178,17 +183,14 @@ struct SidebarView: View {
 
             HStack {
                 Text("Projects")
-                    .font(.relayUI(11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.38))
-                    .textCase(.uppercase)
                 Spacer()
                 Text("\(session.userProjects.count)")
-                    .font(.relayUI(11))
-                    .foregroundStyle(.white.opacity(0.35))
             }
-            .padding(.horizontal, 16)
+            .font(.relayUI(11, weight: .bold))
+            .foregroundStyle(Palette.railMute)
+            .padding(.horizontal, 18)
             .padding(.top, 14)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
 
             TextField("Filter", text: $session.filter)
                 .textFieldStyle(.plain)
@@ -196,7 +198,7 @@ struct SidebarView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Palette.fieldRadius, style: .continuous))
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
 
@@ -205,7 +207,7 @@ struct SidebarView: View {
                     if session.filteredUserProjects.isEmpty {
                         Text("No projects yet.")
                             .font(.relayUI(12))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Palette.railMute)
                             .padding(.horizontal, 10)
                             .padding(.top, 6)
                     }
@@ -252,11 +254,11 @@ struct SidebarView: View {
 
             Text("Reads, never sends")
                 .font(.relayUI(11))
-                .foregroundStyle(.white.opacity(0.35))
-                .padding(.horizontal, 14)
+                .foregroundStyle(Palette.railMute)
+                .padding(.horizontal, 18)
                 .padding(.vertical, 12)
         }
-        .background(Palette.sidebar)
+        .background(Palette.rail1)
         .environment(\.colorScheme, .dark)
     }
 
@@ -270,50 +272,39 @@ struct SidebarView: View {
         live: Bool? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        let filled = selected && !indent
-        let badge = !emphasized && !indent && count > 0
-        return HStack(spacing: 8) {
-            if emphasized {
-                ProjectSquare(
-                    name: title,
-                    tint: filled ? ProjectTint(color: tint.on, on: tint.color) : tint,
-                    size: 20
-                )
-            } else if !indent {
-                Image(systemName: "tray.fill")
-                    .font(.system(size: 12))
-                    .frame(width: 20)
-            } else if let live {
-                StatusBead(live: live)
-            }
-            Text(indent ? "# \(title)" : title)
-                .font(.relayUI(13, weight: selected || emphasized ? .semibold : .regular))
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if badge {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                if emphasized {
+                    ProjectSquare(name: title, tint: tint, size: 20)
+                } else if !indent {
+                    Image(systemName: "tray.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 20)
+                } else if let live {
+                    StatusBead(live: live)
+                }
+                Text(indent ? "# \(title)" : title)
+                    .font(.relayUI(indent ? 13 : 14, weight: selected ? .bold : .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 Text("\(count)")
                     .font(.relayUI(11, weight: .bold))
-                    .foregroundStyle(filled ? tint.color : tint.on)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(filled ? tint.on : tint.color, in: Capsule())
-            } else {
-                Text("\(count)")
-                    .font(.relayUI(11))
-                    .opacity(0.55)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(count > 0 ? 0.18 : 0), in: Capsule())
+                    .opacity(count > 0 ? 1 : 0.55)
             }
+            .foregroundStyle(selected ? .white : Palette.railInk)
+            .padding(.horizontal, 10)
+            .padding(.leading, indent ? 14 : 0)
+            .padding(.vertical, 6)
+            .background(
+                selected ? Palette.railPick : .clear,
+                in: RoundedRectangle(cornerRadius: Palette.rowRadius, style: .continuous)
+            )
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(filled ? tint.on : .white.opacity(selected ? 1 : 0.82))
-        .padding(.horizontal, 8)
-        .padding(.leading, indent ? 14 : 0)
-        .padding(.vertical, 5)
-        .background(
-            filled ? tint.color : (selected ? tint.color.opacity(0.3) : .clear),
-            in: RoundedRectangle(cornerRadius: Palette.rowRadius, style: .continuous)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: action)
-        .accessibilityAddTraits(.isButton)
+        .buttonStyle(.plain)
     }
 }
 
@@ -415,7 +406,7 @@ struct ProjectCanvas: View {
                 notesTab
             } else if session.workspaceTab == .info, session.selectedProject != nil || session.showingProjectOverview {
                 MessageFeed(session: session)
-                    .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
                     .padding(12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
@@ -449,7 +440,7 @@ struct ProjectCanvas: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Palette.desk.opacity(0.85))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous)
                             .strokeBorder(Palette.filament, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                             .padding(12)
                     )
@@ -577,7 +568,7 @@ struct ProjectCanvas: View {
                         session.toggle(task)
                     } label: {
                         Image(systemName: task.status == .done ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(task.status == .done ? Palette.okInk : Palette.mute)
+                            .foregroundStyle(task.status == .done ? Palette.okGreenInk : Palette.mute)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(task.status == .done ? "Mark \(task.title) open" : "Mark \(task.title) done")
@@ -661,9 +652,9 @@ struct ProjectCanvas: View {
             .padding(.vertical, 12)
             .frame(width: 240)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
             noteEditor
-                .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Palette.surface, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -754,15 +745,8 @@ struct ProjectCanvas: View {
             }
             if session.newSecretKind == .string {
                 SecureField("Value", text: $session.newSecretValue)
-                    .textFieldStyle(.plain)
                     .font(.relayUI(13))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Palette.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Palette.line, lineWidth: 1)
-                    )
+                    .softField()
             } else {
                 HStack(spacing: 8) {
                     Text(session.newSecretFileURL?.lastPathComponent ?? "No file chosen")
@@ -1139,11 +1123,11 @@ struct ProjectCanvas: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Palette.inset, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
             .overlay(alignment: .top) {
                 session.openTint.color.frame(height: 3)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1364,15 +1348,8 @@ struct ProjectCanvas: View {
 
     private func composerField(_ placeholder: String, text: Binding<String>, mono: Bool = false) -> some View {
         TextField(placeholder, text: text)
-            .textFieldStyle(.plain)
             .font(mono ? .relayMono(12) : .relayUI(13))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Palette.line, lineWidth: 1)
-            )
+            .softField()
     }
 
     private func selectableRow(mark: String, title: String, note: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1400,7 +1377,7 @@ struct ProjectCanvas: View {
     }
 
     private func rowFill(_ selected: Bool) -> Color {
-        selected ? session.openTint.color.opacity(0.18) : Color.clear
+        selected ? Palette.selection : Color.clear
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
@@ -1714,10 +1691,10 @@ struct UnmatchedView: View {
                         }
                     }
                     .padding(14)
-                    .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(session.detailSelection == .item(item.id) ? Palette.badge : .clear, lineWidth: 2)
+                        RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous)
+                            .strokeBorder(session.detailSelection == .item(item.id) ? Palette.filament : .clear, lineWidth: 2)
                     )
                 }
                 if session.dismissedCount > 0 {
@@ -1740,10 +1717,8 @@ struct NewProjectSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField("Project name", text: $session.newProjectName)
-                .textFieldStyle(.plain)
                 .font(.relayUI(13))
-                .padding(8)
-                .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .softField()
             HStack {
                 Button("Cancel") { session.showNewProject = false }
                     .buttonStyle(StampButton(kind: .ghost))
@@ -1757,72 +1732,6 @@ struct NewProjectSheet: View {
             SheetHeader(title: "New project", subtitle: "Name the project, then add one or more local checkouts.")
         }
         .frame(width: 420)
-        .background(Palette.desk)
-    }
-}
-
-struct AboutSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Tracks GitHub projects locally and on origin, and files matched mail and chat onto each project. Reads, never sends.")
-                .font(.relayUI(13))
-                .foregroundStyle(Palette.mute)
-            HStack {
-                Button("Diagnostics") { Diagnostics.openFolder() }
-                    .buttonStyle(StampButton(kind: .ghost))
-                Button("Coffee") { NSWorkspace.shared.open(HarborLinks.coffee) }
-                    .buttonStyle(StampButton(kind: .ghost))
-                Spacer()
-                Button("Close") { dismiss() }
-                    .buttonStyle(StampButton(kind: .accent))
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SheetHeader(title: "Harbor")
-        }
-        .frame(width: 420)
-        .background(Palette.desk)
-    }
-}
-
-struct FeedbackSheet: View {
-    @Bindable var session: HarborSession
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextEditor(text: $session.shell.feedbackDraft)
-                .font(.relayUI(13))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(height: 140)
-                .background(Palette.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            HStack {
-                Button("Open GitHub issue") {
-                    let title = session.shell.feedbackDraft.split(separator: "\n").first.map(String.init) ?? "from Harbor"
-                    var components = URLComponents(url: HarborLinks.issuesNew, resolvingAgainstBaseURL: false)
-                    components?.queryItems = [
-                        URLQueryItem(name: "title", value: title),
-                        URLQueryItem(name: "body", value: session.shell.feedbackDraft),
-                    ]
-                    if let url = components?.url {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .buttonStyle(StampButton(kind: .accent))
-                Button("Close") { session.shell.feedbackKind = nil }
-                    .buttonStyle(StampButton(kind: .ghost))
-            }
-        }
-        .padding(20)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SheetHeader(title: "Tell Harbor")
-        }
-        .frame(width: 460)
         .background(Palette.desk)
     }
 }

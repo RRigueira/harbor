@@ -67,41 +67,57 @@ enum ProcessRunner {
         }
 
         let group = DispatchGroup()
-        var stdoutData = Data()
-        var stderrData = Data()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            stdoutData = out.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            stderrData = err.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
+        let stdout = OutputBox()
+        let stderr = OutputBox()
+        for (pipe, box) in [(out, stdout), (err, stderr)] {
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                box.drain(pipe.fileHandleForReading)
+                group.leave()
+            }
         }
 
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning, Date() < deadline {
             usleep(50_000)
         }
-        if process.isRunning {
+        let timedOut = process.isRunning
+        if timedOut {
             process.terminate()
-            process.waitUntilExit()
-            _ = group.wait(timeout: .now() + 1)
-            return CommandResult(
-                exitCode: 124,
-                stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-                stderr: "Timed out after \(Int(timeout))s"
-            )
+            let killAt = Date().addingTimeInterval(1)
+            while process.isRunning, Date() < killAt {
+                usleep(50_000)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        process.waitUntilExit()
+        // A background child of the command can hold the pipe open for good.
+        _ = group.wait(timeout: .now() + (timedOut ? 1 : 3))
+        return CommandResult(
+            exitCode: timedOut ? 124 : process.terminationStatus,
+            stdout: stdout.text,
+            stderr: timedOut ? "Timed out after \(Int(timeout))s" : stderr.text
+        )
+    }
+
+    /// What one pipe has produced so far, safe to read while it is still being filled.
+    private final class OutputBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+
+        func drain(_ handle: FileHandle) {
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { return }
+                lock.withLock { data.append(chunk) }
+            }
         }
 
-        process.waitUntilExit()
-        group.wait()
-        return CommandResult(
-            exitCode: process.terminationStatus,
-            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-            stderr: String(data: stderrData, encoding: .utf8) ?? ""
-        )
+        var text: String {
+            lock.withLock { String(data: data, encoding: .utf8) ?? "" }
+        }
     }
 
     static var searchPath: String {

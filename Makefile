@@ -9,9 +9,15 @@ ZIP      := $(APP_NAME)-$(VERSION).zip
 SENTRY_ORG ?= dev-mi
 SENTRY_PROJECT ?= harbor
 EXEC_RESOURCES :=
-# Signing identity, "-" for ad-hoc. Set your own in local.mk (not committed).
-SIGN_ID ?= -
+# macOS remembers Keychain access by team for Apple Development signatures, so a rebuild keeps it.
+# Override in local.mk (not committed) or with: make app SIGN_IDENTITY="Developer ID Application: ..."
+# Set TEAM_ID in local.mk to choose a team when you belong to several.
 -include local.mk
+TEAM_ID ?=
+SIGN_IDENTITY ?= $(or $(SIGN_ID),$(shell ./scripts/sign-identity.sh $(TEAM_ID)))
+ifeq ($(strip $(SIGN_IDENTITY)),)
+SIGN_IDENTITY := -
+endif
 
 .PHONY: build app run open zip dist tag clean sentry-dsym
 
@@ -32,8 +38,8 @@ app: build
 	for b in .build/release/*.bundle; do \
 		if [ -d "$$b" ]; then cp -R "$$b" $(APP_DIR)/Contents/Resources/; fi; \
 	done
-	codesign --force --sign "$(SIGN_ID)" $(APP_DIR)/Contents/MacOS/$(APP_NAME)
-	codesign --force --sign "$(SIGN_ID)" $(APP_DIR)
+	codesign --force --options runtime --entitlements $(APP_NAME).entitlements --sign "$(SIGN_IDENTITY)" $(APP_DIR)
+	codesign --verify --strict $(APP_DIR)
 	$(MAKE) sentry-dsym
 	@echo "Built $(APP_DIR)"
 

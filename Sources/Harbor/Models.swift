@@ -335,8 +335,8 @@ struct ConnectionStatus: Sendable {
 }
 
 enum HarborLinks {
-    static let issuesNew = URL(string: "https://github.com/ruirigueira/harbor/issues/new")!
-    static let repo = URL(string: "https://github.com/ruirigueira/harbor")!
+    static let issuesNew = URL(string: "https://github.com/RRigueira/harbor/issues/new")!
+    static let repo = URL(string: "https://github.com/RRigueira/harbor")!
     static let coffee = URL(string: "https://buymeacoffee.com/ruirigueira")!
 }
 

@@ -327,7 +327,7 @@ struct ChannelConnectionsSheet: View {
                 Spacer()
                 Text(state.title)
                     .font(.relayStamp())
-                    .foregroundStyle(state.connected ? Palette.okInk : Palette.mute)
+                    .foregroundStyle(state.connected ? Palette.okGreenInk : Palette.mute)
                     .textCase(.uppercase)
                     .tracking(1.2)
             }
@@ -335,7 +335,7 @@ struct ChannelConnectionsSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name), \(state.title)")
     }

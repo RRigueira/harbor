@@ -263,11 +263,11 @@ private final class LoopbackServer: @unchecked Sendable {
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
                 connection.cancel()
             })
-            let pending = self.takeContinuation()
+            // Preconnects and favicon requests carry neither; keep waiting for the callback.
             if let code {
-                pending?.resume(returning: code)
-            } else {
-                pending?.resume(throwing: ChannelOAuthError.cancelled)
+                self.takeContinuation()?.resume(returning: code)
+            } else if Self.queryValue(request, name: "error") != nil {
+                self.takeContinuation()?.resume(throwing: ChannelOAuthError.cancelled)
             }
         }
     }

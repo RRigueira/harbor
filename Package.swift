@@ -26,5 +26,10 @@ let package = Package(
                 .linkedLibrary("sqlite3"),
             ]
         ),
+        .testTarget(
+            name: "HarborTests",
+            dependencies: ["Harbor"],
+            path: "Tests/HarborTests"
+        ),
     ],
 )

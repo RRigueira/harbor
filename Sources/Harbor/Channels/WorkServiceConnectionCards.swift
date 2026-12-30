@@ -167,7 +167,7 @@ struct WorkServiceConnectionCards: View {
                 Spacer()
                 Text(connected ? "Connected" : "Missing")
                     .font(.relayStamp())
-                    .foregroundStyle(connected ? Palette.okInk : Palette.mute)
+                    .foregroundStyle(connected ? Palette.okGreenInk : Palette.mute)
                     .textCase(.uppercase)
                     .tracking(1.2)
             }
@@ -175,7 +175,7 @@ struct WorkServiceConnectionCards: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name), \(connected ? "Connected" : "Missing")")
     }

@@ -295,7 +295,7 @@ struct ServiceOnboardingSheet: View {
                 Spacer()
                 Text(connected ? "Connected" : "Missing")
                     .font(.relayStamp())
-                    .foregroundStyle(connected ? Palette.okInk : Palette.mute)
+                    .foregroundStyle(connected ? Palette.okGreenInk : Palette.mute)
                     .textCase(.uppercase)
                     .tracking(1.2)
             }
@@ -303,7 +303,7 @@ struct ServiceOnboardingSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.slip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name) connect steps, \(connected ? "Connected" : "Missing")")
     }
@@ -374,7 +374,14 @@ struct ServiceOnboardingSheet: View {
             note = result.failure ?? "Jira Cloud connect failed."
             return
         }
-        WorkServiceSecrets.saveJiraCloudAccount(account, token: jiraToken.trimmingCharacters(in: .whitespacesAndNewlines))
+        // A second site is added to a saved account, not put in place of the first.
+        var saved = account
+        if let existing = WorkServiceSecrets.jiraCloudAccounts().first(where: { $0.id == account.id }) {
+            saved.sites = existing.sites + account.sites.filter { site in
+                !existing.sites.contains { $0.url == site.url }
+            }
+        }
+        WorkServiceSecrets.saveJiraCloudAccount(saved, token: jiraToken.trimmingCharacters(in: .whitespacesAndNewlines))
         jiraToken = ""
         jiraSite = ""
         note = "Jira Cloud saved for \(account.email). You can add another account."

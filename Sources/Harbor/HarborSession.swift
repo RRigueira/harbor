@@ -54,6 +54,7 @@ final class HarborSession {
     private(set) var dismissedCount = 0
     var pendingDelete: PendingDelete?
     @ObservationIgnored private var channelImport: Task<Void, Never>?
+    @ObservationIgnored private var importAgain = false
     private(set) var storeUnavailable = false
     private(set) var openTaskCounts: [String: Int] = [:]
     var tasks: [ProjectTask] = []
@@ -209,7 +210,9 @@ final class HarborSession {
     }
 
     func start() {
-        connections.ghAvailable = ProcessRunner.findExecutable("gh") != nil
+        // Reopening the window calls this again.
+        guard refreshTask == nil else { return }
+        Task { connections.ghAvailable = await ProcessRunner.offMain { ProcessRunner.findExecutable("gh") != nil } }
         storeUnavailable = !store.isOpen
         userProjects = store.userProjects()
         Task { items = await ChannelBridge.cachedItems() }
@@ -365,6 +368,9 @@ final class HarborSession {
         aiSkills = []
         projectAISessions = []
         projectAISkills = []
+        availableSlackChannels = []
+        selectedSlackChannelId = ""
+        slackLinkNote = ""
         loadTasks()
         loadProjectAssets()
         loadProjectNotes()
@@ -686,12 +692,15 @@ final class HarborSession {
                 } else {
                     title = url.host() ?? target
                 }
+                guard userProjects.contains(where: { $0.id == project.id }) else { return }
                 store.upsert(ProjectAsset(id: UUID().uuidString, projectId: project.id, title: title, target: target, createdAt: Date()))
             }
-            // Show where they went.
-            selectUserProject(id: project.id)
-            selectTab(.files)
-            loadProjectAssets()
+            // Show where they went, unless another project was opened meanwhile.
+            if openProject?.id == project.id {
+                selectUserProject(id: project.id)
+                selectTab(.files)
+                loadProjectAssets()
+            }
             dropFailure = failed.isEmpty ? nil : failed.joined(separator: "\n")
         }
     }
@@ -741,7 +750,7 @@ final class HarborSession {
                     notes.append("\(workspace.name): \(failure)")
                 }
             }
-            let cached = SlackDesktopCache.channelChoices()
+            let cached = await ProcessRunner.offMain { SlackDesktopCache.channelChoices() }
             var cachedAdded = 0
             for channel in cached where seen.insert(channel.id).inserted {
                 channels.append(channel)
@@ -796,7 +805,7 @@ final class HarborSession {
     }
 
     func importLinkedSlackAssets() {
-        guard selectedUserProjectId != nil else { return }
+        guard let projectId = selectedUserProjectId else { return }
         let channels = projectSlackChannels
         guard !channels.isEmpty else {
             slackLinkNote = "Link a Slack channel before importing files and links."
@@ -816,7 +825,7 @@ final class HarborSession {
                     }
                     continue
                 }
-                let cacheResult = SlackDesktopCache.importAssets(from: channel)
+                let cacheResult = await ProcessRunner.offMain { SlackDesktopCache.importAssets(from: channel) }
                 for asset in cacheResult.assets {
                     store.upsert(asset)
                     imported += 1
@@ -832,6 +841,7 @@ final class HarborSession {
             await MainActor.run {
                 self.loadProjectAssets()
                 self.isSlackBusy = false
+                guard self.selectedUserProjectId == projectId else { return }
                 if imported == 0 {
                     self.slackLinkNote = notes.isEmpty
                         ? "The linked channels were readable, but no files or links were found."
@@ -910,9 +920,15 @@ final class HarborSession {
 
     /// One import at a time; a slow one does not hold up git or pull requests.
     private func startChannelImport() {
-        guard channelImport == nil else { return }
+        guard channelImport == nil else {
+            importAgain = true
+            return
+        }
         channelImport = Task {
-            await loadMatchedChannelItems()
+            repeat {
+                importAgain = false
+                await loadMatchedChannelItems()
+            } while importAgain
             channelImport = nil
         }
     }
@@ -932,8 +948,8 @@ final class HarborSession {
             return
         }
         let projectId = project.id
-        Task.detached {
-            let result = LocalAIScanner.scan(for: project)
+        Task {
+            let result = await ProcessRunner.offMain { LocalAIScanner.scan(for: project) }
             await MainActor.run {
                 guard self.selectedProjectId == projectId else { return }
                 self.aiSessions = result.sessions
@@ -950,12 +966,12 @@ final class HarborSession {
         }
         let projectId = userProject.id
         let overviewRepos = repos(in: userProject)
-        Task.detached {
+        Task {
             var sessions: [LabeledAISession] = []
             var skills: [LabeledAISkill] = []
             var seenGlobal = Set<String>()
             for repo in overviewRepos {
-                let result = LocalAIScanner.scan(for: repo)
+                let result = await ProcessRunner.offMain { LocalAIScanner.scan(for: repo) }
                 sessions.append(contentsOf: result.sessions.map {
                     LabeledAISession(repoId: repo.id, repoTitle: repo.title, session: $0)
                 })
@@ -1356,7 +1372,8 @@ final class HarborSession {
     }
 
     private func refreshRepos(_ repos: [TrackedProject]) async {
-        for project in repos {
+        for snapshot in repos {
+            let project = projects.first { $0.id == snapshot.id } ?? snapshot
             let updated = await ProcessRunner.offMain { GitStateService.refresh(project) }
             applyGitState(updated)
         }
@@ -1376,9 +1393,12 @@ final class HarborSession {
         project.localBranches = updated.localBranches
         project.originBranches = updated.originBranches
         project.defaultBranch = updated.defaultBranch
-        project.pullRequests = updated.pullRequests
+        // A failed load carries the list it started with, which may be older than this one.
+        if !updated.stale {
+            project.pullRequests = updated.pullRequests
+            project.lastRefresh = updated.lastRefresh
+        }
         project.statusNote = updated.statusNote
-        project.lastRefresh = updated.lastRefresh
         project.stale = updated.stale
         for position in project.checkouts.indices {
             guard let fresh = updated.checkouts.first(where: { $0.path == project.checkouts[position].path }) else { continue }

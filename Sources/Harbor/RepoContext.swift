@@ -127,8 +127,7 @@ struct RepoContextCard: View {
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(height: 140)
-                .background(Palette.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                .background(Palette.inset, in: RoundedRectangle(cornerRadius: Palette.fieldRadius, style: .continuous))
                 .accessibilityLabel("Context for AI sessions")
             if let failure {
                 Text(failure)

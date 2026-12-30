@@ -7,10 +7,11 @@ Reads, never sends. SSH keys stay in `~/.ssh`. GitHub tokens stay with `gh`.
 ## Run
 
 ```bash
-cd /Volumes/Lexar/Projects/harbor
 make run
 ```
 
-See [LOCAL.md](LOCAL.md), [PUBLISH.md](PUBLISH.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+Download from [GitHub Releases](https://github.com/RRigueira/harbor/releases). Crashes and errors go to Sentry only when a DSN is set; the full log stays in `~/Library/Logs/Harbor/`.
 
-Plan: `/Users/ruirigueira/Library/Application Support/Cursor/AgentStores/cursor_agent_stores/bc-f1cf38ff-499d-45fb-bde3-b9b1ce57c823/files/plans/mac-repo-tracker.plan.md`
+See [LOCAL.md](LOCAL.md), [PUBLISH.md](PUBLISH.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [STRUCTURE.md](STRUCTURE.md).
+
+[Buy me a coffee](https://buymeacoffee.com/ruirigueira)

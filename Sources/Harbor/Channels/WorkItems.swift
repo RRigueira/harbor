@@ -78,7 +78,10 @@ enum WorkItems {
                 notes.append(WorkServiceHTTP.explain(error, service: "Trello"))
             }
         }
-        return (sources, notes)
+        var seen = Set<String>()
+        // Two accounts can see the same board; a picker needs each once.
+        let unique = sources.filter { seen.insert($0.id).inserted }
+        return (unique, notes)
     }
 
     /// The open tickets or cards of one linked source, most recently changed first.
