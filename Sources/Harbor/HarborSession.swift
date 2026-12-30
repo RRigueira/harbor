@@ -527,7 +527,9 @@ final class HarborSession {
         let removedRepoIds = Set(userProjects.first(where: { $0.id == id })?.repoIds ?? [])
         ProjectSecretStore.deleteAll(store.secrets(for: id), projectId: id)
         NoteImageStore.deleteProject(projectId: id)
+        let assets = store.assets(for: id)
         store.deleteProject(id: id)
+        assets.forEach(trashCopy)
         userProjects = store.userProjects()
         projects = trackedAddedRepos(from: discoveredRepos)
         if selectedUserProjectId == id {
@@ -696,15 +698,20 @@ final class HarborSession {
 
     func removeProjectAsset(_ asset: ProjectAsset) {
         store.deleteAsset(id: asset.id)
-        // Harbor's own copy goes to the Trash. A linked original is left alone.
-        let file = URL(fileURLWithPath: asset.target)
-        if asset.target.hasPrefix("/"), HarborFiles.holds(file) {
-            try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
-        }
+        trashCopy(of: asset)
         if detailSelection == .asset(asset.id) {
             detailSelection = nil
         }
         loadProjectAssets()
+    }
+
+    /// Harbor's own copy goes to the Trash once no row points at it.
+    /// A linked original is left alone.
+    private func trashCopy(of asset: ProjectAsset) {
+        guard asset.target.hasPrefix("/"), !store.hasAsset(target: asset.target) else { return }
+        let file = URL(fileURLWithPath: asset.target)
+        guard HarborFiles.isCopy(file) else { return }
+        try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
     }
 
     func openProjectAsset(_ asset: ProjectAsset) {

@@ -32,7 +32,7 @@ actor ChannelPipeline {
         ingested.append(contentsOf: gmail.items)
         if let note = gmail.note { notes.append("Gmail: \(note)") }
 
-        let slack = await SlackIngestor.ingest(since: newestSlackDates(in: stored))
+        let slack = await SlackIngestor.ingest(since: slackAPIDates())
         ingested.append(contentsOf: slack.items)
         if let note = slack.note { notes.append("Slack: \(note)") }
 
@@ -67,6 +67,7 @@ actor ChannelPipeline {
         // Saved only now, so an interrupted run reads the same mail again.
         if let row = mail.row { store.setCursor("mail.row", to: Double(row)) }
         if let scan = mail.scan { store.setCursor("mail.scan", to: scan.timeIntervalSince1970) }
+        saveSlackAPIDates(slack.items)
 
         syncSpark()
         store.removeDuplicateSlackItems()
@@ -157,14 +158,24 @@ actor ChannelPipeline {
         }
     }
 
-    private func newestSlackDates(in items: [ChannelItem]) -> [String: Date] {
-        var newest: [String: Date] = [:]
-        for item in items where item.source == .slack {
-            let key = "\(item.accountId)/\(item.conversationId)"
-            newest[key] = max(newest[key] ?? .distantPast, item.receivedAt)
-        }
-        return newest
+    /// The newest message the Slack API has given per "team/channel". Messages
+    /// read from the desktop cache do not count: the cache holds only part of
+    /// the history, so what is older than them still has to be fetched.
+    private func slackAPIDates() -> [String: Date] {
+        store.cursors(prefix: Self.slackCursor).mapValues { Date(timeIntervalSince1970: $0) }
     }
+
+    private func saveSlackAPIDates(_ items: [ChannelItem]) {
+        var newest = slackAPIDates()
+        for item in items {
+            let key = "\(item.accountId)/\(item.conversationId)"
+            guard item.receivedAt > newest[key] ?? .distantPast else { continue }
+            newest[key] = item.receivedAt
+            store.setCursor(Self.slackCursor + key, to: item.receivedAt.timeIntervalSince1970)
+        }
+    }
+
+    private static let slackCursor = "slack.api/"
 
     func assign(_ item: ChannelItem, to projectIds: [String], alwaysMap: Bool) {
         store.setGrokPending(false, itemId: item.id)

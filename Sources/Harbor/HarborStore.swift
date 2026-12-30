@@ -335,6 +335,16 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
+    /// Every cursor that starts with `prefix`, keyed by what follows it.
+    func cursors(prefix: String) -> [String: Double] {
+        queue.sync {
+            let rows = query("SELECT key, value FROM cursors WHERE substr(key, 1, length(?)) = ?", bind: [prefix, prefix]) { stmt in
+                (String(string(stmt, 0).dropFirst(prefix.count)), sqlite3_column_double(stmt, 1))
+            }
+            return Dictionary(uniqueKeysWithValues: rows)
+        }
+    }
+
     func setCursor(_ key: String, to value: Double) {
         queue.sync {
             _ = exec("INSERT OR REPLACE INTO cursors (key, value) VALUES (?, ?)", bind: [key, value])
@@ -386,6 +396,7 @@ final class HarborStore: @unchecked Sendable {
 
     func deleteProject(id: String) {
         queue.sync {
+            exec("DELETE FROM tasks WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_repos WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_assets WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_slack_channels WHERE project_id = ?", bind: [id])
@@ -394,6 +405,13 @@ final class HarborStore: @unchecked Sendable {
             exec("DELETE FROM user_project_notes WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_project_secrets WHERE project_id = ?", bind: [id])
             exec("DELETE FROM user_projects WHERE id = ?", bind: [id])
+        }
+    }
+
+    /// Whether any project still has a row pointing here.
+    func hasAsset(target: String) -> Bool {
+        queue.sync {
+            !query("SELECT 1 FROM user_project_assets WHERE target = ? LIMIT 1", bind: [target]) { _ in true }.isEmpty
         }
     }
 

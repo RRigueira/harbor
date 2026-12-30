@@ -76,8 +76,9 @@ enum AppleMailIngestor {
         let after = afterRow.map { $0 <= top ? $0 : 0 } ?? 0
 
         let sql = """
-        SELECT m.ROWID, m.date_received, m.subject, a.address, a.comment, mb.url
+        SELECT m.ROWID, m.date_received, s.subject, a.address, a.comment, mb.url
         FROM messages m
+        LEFT JOIN subjects s ON m.subject = s.ROWID
         LEFT JOIN addresses a ON m.sender = a.ROWID
         LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
         WHERE m.date_received >= ? AND m.ROWID > ?
@@ -128,10 +129,11 @@ enum AppleMailIngestor {
             let conversation = !reply.isEmpty ? reply : (address.isEmpty ? resolvedId : address.lowercased())
             let parsedSubject = parsed?.subject ?? ""
             let title: String
-            if !subject.isEmpty {
-                title = subject
-            } else if !parsedSubject.isEmpty {
+            // The file's subject keeps the "Re:" the index stores apart.
+            if !parsedSubject.isEmpty {
                 title = parsedSubject
+            } else if !subject.isEmpty {
+                title = subject
             } else {
                 title = "(no subject)"
             }

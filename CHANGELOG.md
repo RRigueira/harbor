@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fixed: Mail subjects are read as text, Slack history older than the desktop cache is still fetched, removing a project also deletes its tasks and moves its file copies to the Trash, removing a file row only trashes a copy Harbor made, and a CLAUDE.local.md that cannot be safely rewritten is left alone.
 - Drop files on a project to add them. Harbor keeps a copy in ~/.harbor, or in the folder chosen under Settings (⌘,).
 - A context field on the AI tab: what you write there is read by every new AI session in the repo.
 - Messages can be copied, opened in full, or opened in Spark. Notes is its own tab again, and Info shows the messages.

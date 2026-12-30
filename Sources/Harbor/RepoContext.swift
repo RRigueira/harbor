@@ -14,14 +14,19 @@ enum RepoContext {
         ".github/instructions/harbor-context.instructions.md": "---\napplyTo: \"**\"\n---\n",
     ]
 
-    static func read(repo path: String) -> String {
-        split(contents(of: shared, in: path)).block
+    /// A file Harbor cannot safely rewrite is left as it is.
+    struct Unreadable: LocalizedError {
+        let errorDescription: String?
+    }
+
+    static func read(repo path: String) throws -> String {
+        split(try checkedShared(in: path)).block
     }
 
     static func write(_ context: String, repo path: String) throws {
         let text = context.trimmingCharacters(in: .whitespacesAndNewlines)
         let root = URL(fileURLWithPath: path)
-        var parts = split(contents(of: shared, in: path)).rest
+        var parts = split(try checkedShared(in: path)).rest
         if !text.isEmpty {
             parts = [parts, "\(begin)\n\(text)\n\(end)"].filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
@@ -34,8 +39,21 @@ enum RepoContext {
         }
     }
 
-    private static func contents(of file: String, in path: String) -> String {
-        (try? String(contentsOf: URL(fileURLWithPath: path).appendingPathComponent(file), encoding: .utf8)) ?? ""
+    /// The shared file's text, "" when there is none.
+    private static func checkedShared(in path: String) throws -> String {
+        let url = URL(fileURLWithPath: path).appendingPathComponent(shared)
+        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw Unreadable(errorDescription: "\(shared) is not readable as UTF-8 text, so Harbor leaves it alone.")
+        }
+        // With a marker missing or repeated, the user's text could be taken for Harbor's.
+        let begins = text.components(separatedBy: begin).count - 1
+        let ends = text.components(separatedBy: end).count - 1
+        let paired = begins == 1 && ends == 1 && text.range(of: begin)!.upperBound <= text.range(of: end)!.lowerBound
+        guard paired || (begins == 0 && ends == 0) else {
+            throw Unreadable(errorDescription: "\(shared) has broken Harbor markers. Fix or remove them, then save again.")
+        }
+        return text
     }
 
     /// Harbor's block, and everything else in the file.
@@ -120,7 +138,13 @@ struct RepoContextCard: View {
         }
         .padding(.horizontal, 8)
         .onAppear {
-            saved = RepoContext.read(repo: path)
+            do {
+                saved = try RepoContext.read(repo: path)
+                failure = nil
+            } catch {
+                saved = ""
+                failure = error.localizedDescription
+            }
             draft = saved
         }
         // Typed text is kept when the tab, the app or the repo is left.

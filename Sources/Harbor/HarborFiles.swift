@@ -17,12 +17,22 @@ enum HarborFiles {
         url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/")
     }
 
+    /// Marks what `store` made, so that only that is ever trashed.
+    private static let copyMark = "com.ruirigueira.harbor.copy"
+
+    /// Whether this is a copy Harbor made. Everything in the default folder is
+    /// Harbor's; a chosen folder may also hold the user's own files.
+    static func isCopy(_ url: URL, in root: URL = directory, default own: URL = defaultDirectory) -> Bool {
+        if holds(url, in: own) { return true }
+        return holds(url, in: root) && getxattr(url.path, copyMark, nil, 0, 0, 0) >= 0
+    }
+
     /// Copies a file or folder into the project's own folder and returns the copy.
     /// A name that is taken gets a number, so nothing is overwritten.
     static func store(_ source: URL, project: String, in root: URL = directory) throws -> URL {
-        if holds(source, in: root) { return source }
         let name = project.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         let folder = root.appendingPathComponent(name.isEmpty ? "Project" : name, isDirectory: true)
+        if holds(source, in: folder) { return source }
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let stem = source.deletingPathExtension().lastPathComponent
@@ -34,6 +44,7 @@ enum HarborFiles {
             number += 1
         }
         try files.copyItem(at: source, to: destination)
+        setxattr(destination.path, copyMark, "1", 1, 0, 0)
         return destination
     }
 }
