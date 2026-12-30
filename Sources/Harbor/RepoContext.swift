@@ -136,20 +136,26 @@ struct RepoContextCard: View {
             }
         }
         .padding(.horizontal, 8)
-        .onAppear {
-            do {
-                saved = try RepoContext.read(repo: path)
-                failure = nil
-            } catch {
-                saved = ""
-                failure = error.localizedDescription
-            }
-            draft = saved
+        .onAppear(perform: load)
+        // An agent may have changed the text. Unsaved typing is kept.
+        .onReceive(DistributedNotificationCenter.default().publisher(for: HarborRules.externalChange).receive(on: DispatchQueue.main)) { _ in
+            if draft == saved { load() }
         }
         // Typed text is kept when the tab, the app or the repo is left.
         .onDisappear { save() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in save() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in save() }
+    }
+
+    private func load() {
+        do {
+            saved = try RepoContext.read(repo: path)
+            failure = nil
+        } catch {
+            saved = ""
+            failure = error.localizedDescription
+        }
+        draft = saved
     }
 
     private func save() {

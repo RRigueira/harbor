@@ -49,8 +49,14 @@ final class HarborStore: @unchecked Sendable {
     private let queue = DispatchQueue(label: "harbor.store")
     private static let registry = StoreRegistry()
 
-    init() {
-        HarborStore.registry.add(self)
+    private let fixedDirectory: URL?
+
+    /// `directory` opens that folder instead of the chosen one. A missing folder is not created.
+    init(directory: URL? = nil) {
+        fixedDirectory = directory
+        if directory == nil {
+            HarborStore.registry.add(self)
+        }
         openCurrent()
     }
 
@@ -165,9 +171,11 @@ final class HarborStore: @unchecked Sendable {
                 sqlite3_close(db)
                 self.db = nil
             }
-            let dir = HarborStoreLocation.directory
+            let dir = fixedDirectory ?? HarborStoreLocation.directory
             let url = dir.appendingPathComponent("harbor.sqlite")
-            if HarborStoreLocation.isDefault {
+            if let fixedDirectory {
+                guard FileManager.default.fileExists(atPath: fixedDirectory.path) else { return }
+            } else if HarborStoreLocation.isDefault {
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             } else if !FileManager.default.fileExists(atPath: url.path) {
                 // An unmounted drive or a moved folder.
@@ -217,6 +225,27 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
+    func task(id: String) -> ProjectTask? {
+        let owner = queue.sync {
+            query("SELECT project_id FROM tasks WHERE id = ?", bind: [id]) { stmt in string(stmt, 0) }.first
+        }
+        return owner.flatMap { tasks(for: $0).first { $0.id == id } }
+    }
+
+    func note(id: String) -> ProjectNote? {
+        let owner = queue.sync {
+            query("SELECT project_id FROM user_project_notes WHERE id = ?", bind: [id]) { stmt in string(stmt, 0) }.first
+        }
+        return owner.flatMap { notes(for: $0).first { $0.id == id } }
+    }
+
+    func asset(id: String) -> ProjectAsset? {
+        let owner = queue.sync {
+            query("SELECT project_id FROM user_project_assets WHERE id = ?", bind: [id]) { stmt in string(stmt, 0) }.first
+        }
+        return owner.flatMap { assets(for: $0).first { $0.id == id } }
+    }
+
     func openTaskCounts() -> [String: Int] {
         queue.sync {
             let rows = query("SELECT project_id, COUNT(*) FROM tasks WHERE status = ? GROUP BY project_id", bind: [TaskStatus.open.rawValue]) { stmt in
@@ -226,9 +255,10 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func upsert(_ task: ProjectTask) {
+    @discardableResult
+    func upsert(_ task: ProjectTask) -> Bool {
         queue.sync {
-            exec(
+            return exec(
                 "INSERT OR REPLACE INTO tasks (id, project_id, title, notes, status, created_at, done_at, source_item_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 bind: [
                     task.id,
@@ -265,9 +295,10 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func dismiss(itemId: String) {
+    @discardableResult
+    func dismiss(itemId: String) -> Bool {
         queue.sync {
-            _ = exec("INSERT OR IGNORE INTO dismissed (id) VALUES (?)", bind: [itemId])
+            return exec("INSERT OR IGNORE INTO dismissed (id) VALUES (?)", bind: [itemId])
         }
     }
 
@@ -287,9 +318,10 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func setGrokPending(_ pending: Bool, itemId: String) {
+    @discardableResult
+    func setGrokPending(_ pending: Bool, itemId: String) -> Bool {
         queue.sync {
-            _ = exec(pending ? "INSERT OR IGNORE INTO grok_pending (id) VALUES (?)" : "DELETE FROM grok_pending WHERE id = ?", bind: [itemId])
+            return exec(pending ? "INSERT OR IGNORE INTO grok_pending (id) VALUES (?)" : "DELETE FROM grok_pending WHERE id = ?", bind: [itemId])
         }
     }
 
@@ -306,9 +338,10 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func upsert(_ item: ChannelItem) {
+    @discardableResult
+    func upsert(_ item: ChannelItem) -> Bool {
         queue.sync {
-            exec(
+            return exec(
                 "INSERT OR REPLACE INTO items (id, source, account_id, conversation_id, received_at, author, title, body, permalink, project_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 bind: [
                     item.id,
@@ -353,7 +386,7 @@ final class HarborStore: @unchecked Sendable {
 
     func map(key: String, projectId: String) {
         queue.sync {
-            exec("INSERT OR REPLACE INTO maps (key, project_id) VALUES (?, ?)", bind: [key, projectId])
+            _ = exec("INSERT OR REPLACE INTO maps (key, project_id) VALUES (?, ?)", bind: [key, projectId])
         }
     }
 
@@ -379,18 +412,20 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func insertProject(id: String, name: String) {
+    @discardableResult
+    func insertProject(id: String, name: String) -> Bool {
         queue.sync {
-            exec(
+            return exec(
                 "INSERT INTO user_projects (id, name, created_at) VALUES (?, ?, ?)",
                 bind: [id, name, Date().timeIntervalSince1970]
             )
         }
     }
 
-    func renameProject(id: String, name: String) {
+    @discardableResult
+    func renameProject(id: String, name: String) -> Bool {
         queue.sync {
-            exec("UPDATE user_projects SET name = ? WHERE id = ?", bind: [name, id])
+            return exec("UPDATE user_projects SET name = ? WHERE id = ?", bind: [name, id])
         }
     }
 
@@ -433,9 +468,10 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func upsert(_ asset: ProjectAsset) {
+    @discardableResult
+    func upsert(_ asset: ProjectAsset) -> Bool {
         queue.sync {
-            exec(
+            return exec(
                 "INSERT OR REPLACE INTO user_project_assets (id, project_id, title, target, created_at, channel_name) VALUES (?, ?, ?, ?, ?, ?)",
                 bind: [
                     asset.id,
@@ -449,15 +485,17 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func deleteAsset(id: String) {
+    @discardableResult
+    func deleteAsset(id: String) -> Bool {
         queue.sync {
-            exec("DELETE FROM user_project_assets WHERE id = ?", bind: [id])
+            return exec("DELETE FROM user_project_assets WHERE id = ?", bind: [id])
         }
     }
 
-    func deleteTask(id: String) {
+    @discardableResult
+    func deleteTask(id: String) -> Bool {
         queue.sync {
-            exec("DELETE FROM tasks WHERE id = ?", bind: [id])
+            return exec("DELETE FROM tasks WHERE id = ?", bind: [id])
         }
     }
 
@@ -499,9 +537,10 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func deleteNote(id: String) {
+    @discardableResult
+    func deleteNote(id: String) -> Bool {
         queue.sync {
-            exec("DELETE FROM user_project_notes WHERE id = ?", bind: [id])
+            return exec("DELETE FROM user_project_notes WHERE id = ?", bind: [id])
         }
     }
 
@@ -542,7 +581,7 @@ final class HarborStore: @unchecked Sendable {
 
     func deleteSecret(id: String) {
         queue.sync {
-            exec("DELETE FROM user_project_secrets WHERE id = ?", bind: [id])
+            _ = exec("DELETE FROM user_project_secrets WHERE id = ?", bind: [id])
         }
     }
 
@@ -582,7 +621,7 @@ final class HarborStore: @unchecked Sendable {
 
     func linkSlackChannel(_ channel: ProjectSlackChannel) {
         queue.sync {
-            exec(
+            _ = exec(
                 "INSERT OR REPLACE INTO user_project_slack_channels (project_id, team_id, channel_id, channel_name, workspace_name) VALUES (?, ?, ?, ?, ?)",
                 bind: [channel.projectId, channel.teamId, channel.channelId, channel.channelName, channel.workspaceName]
             )
@@ -591,7 +630,7 @@ final class HarborStore: @unchecked Sendable {
 
     func unlinkSlackChannel(projectId: String, teamId: String, channelId: String) {
         queue.sync {
-            exec(
+            _ = exec(
                 "DELETE FROM user_project_slack_channels WHERE project_id = ? AND team_id = ? AND channel_id = ?",
                 bind: [projectId, teamId, channelId]
             )
@@ -606,15 +645,17 @@ final class HarborStore: @unchecked Sendable {
         }
     }
 
-    func addMailRule(_ rule: ProjectMailRule) {
+    @discardableResult
+    func addMailRule(_ rule: ProjectMailRule) -> Bool {
         queue.sync {
-            _ = exec("INSERT OR IGNORE INTO user_project_mail_rules (project_id, value) VALUES (?, ?)", bind: [rule.projectId, rule.value])
+            return exec("INSERT OR IGNORE INTO user_project_mail_rules (project_id, value) VALUES (?, ?)", bind: [rule.projectId, rule.value])
         }
     }
 
-    func removeMailRule(_ rule: ProjectMailRule) {
+    @discardableResult
+    func removeMailRule(_ rule: ProjectMailRule) -> Bool {
         queue.sync {
-            _ = exec("DELETE FROM user_project_mail_rules WHERE project_id = ? AND value = ?", bind: [rule.projectId, rule.value])
+            return exec("DELETE FROM user_project_mail_rules WHERE project_id = ? AND value = ?", bind: [rule.projectId, rule.value])
         }
     }
 
@@ -643,7 +684,7 @@ final class HarborStore: @unchecked Sendable {
 
     func linkWork(_ source: WorkSource, projectId: String) {
         queue.sync {
-            exec(
+            _ = exec(
                 "INSERT OR REPLACE INTO user_project_work (project_id, id, kind, account_id, site, key, name) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 bind: [projectId, source.id, source.kind.rawValue, source.accountId, source.site, source.key, source.name]
             )
@@ -652,22 +693,24 @@ final class HarborStore: @unchecked Sendable {
 
     func unlinkWork(_ source: WorkSource, projectId: String) {
         queue.sync {
-            exec("DELETE FROM user_project_work WHERE project_id = ? AND id = ?", bind: [projectId, source.id])
+            _ = exec("DELETE FROM user_project_work WHERE project_id = ? AND id = ?", bind: [projectId, source.id])
         }
     }
 
-    func addRepo(projectId: String, repoId: String, checkoutPath: String) {
+    @discardableResult
+    func addRepo(projectId: String, repoId: String, checkoutPath: String) -> Bool {
         queue.sync {
-            exec(
+            return exec(
                 "INSERT OR REPLACE INTO user_project_repos (project_id, repo_id, checkout_path) VALUES (?, ?, ?)",
                 bind: [projectId, repoId, checkoutPath]
             )
         }
     }
 
-    func removeRepo(projectId: String, repoId: String) {
+    @discardableResult
+    func removeRepo(projectId: String, repoId: String) -> Bool {
         queue.sync {
-            exec("DELETE FROM user_project_repos WHERE project_id = ? AND repo_id = ?", bind: [projectId, repoId])
+            return exec("DELETE FROM user_project_repos WHERE project_id = ? AND repo_id = ?", bind: [projectId, repoId])
         }
     }
 

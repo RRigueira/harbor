@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- AI agents can read and edit projects, tasks, notes, files, mail rules and messages through `Harbor mcp`. See MCP.md.
+- Fixed: a note or task changed outside the open window is no longer overwritten by the next save.
 - Studio look: a dark purple 210pt sidebar with a blue selected row, a purple accent for buttons and tabs, and bordered cards. Project colours stay on the project marks.
 - Buttons can be reached from the keyboard.
 - Feedback has a kind picker, an optional log, Copy report and a privacy note, and opens issues in the right repository. About shows the version and links to GitHub.

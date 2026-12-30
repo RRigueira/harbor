@@ -16,6 +16,11 @@ harbor/
 │   ├── GitStateService.swift
 │   ├── GitRemoteParser.swift
 │   ├── HarborStore.swift
+│   ├── HarborRules.swift
+│   ├── MCP/HarborMCP.swift
+│   ├── MCP/MCPProtocol.swift
+│   ├── MCP/HarborTools.swift
+│   ├── MCP/NoteText.swift
 │   ├── Matcher.swift
 │   ├── ProcessRunner.swift
 │   ├── KeychainStore.swift

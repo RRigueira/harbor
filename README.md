@@ -2,7 +2,7 @@
 
 Mac app that tracks GitHub projects locally and on origin. The sidebar is the project list. Selecting a project shows tasks, worktrees, pull requests, recent branches, and matched mail or chat.
 
-Reads, never sends. SSH keys stay in `~/.ssh`. GitHub tokens stay with `gh`.
+Reads, never sends. AI agents can edit what Harbor keeps through [its MCP server](MCP.md). SSH keys stay in `~/.ssh`. GitHub tokens stay with `gh`.
 
 ## Run
 

@@ -9,6 +9,17 @@ private final class HarborAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum HarborMain {
+    static func main() {
+        // `Harbor mcp` serves AI agents over stdio: no window, crash markers or Sentry.
+        if CommandLine.arguments.dropFirst().first == "mcp" {
+            HarborMCP.run()
+        } else {
+            HarborApp.main()
+        }
+    }
+}
+
 struct HarborApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: HarborAppDelegate
     @State private var session = HarborSession()

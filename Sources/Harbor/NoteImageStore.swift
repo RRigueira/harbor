@@ -74,8 +74,8 @@ enum NoteImageStore {
         textView.layoutManager?.invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
     }
 
-    static func deleteNote(projectId: String, noteId: String) {
-        let url = folder(projectId: projectId, noteId: noteId)
+    static func deleteNote(projectId: String, noteId: String, in directory: URL = HarborStoreLocation.directory) {
+        let url = folder(projectId: projectId, noteId: noteId, in: directory)
         try? FileManager.default.removeItem(at: url)
         let project = url.deletingLastPathComponent()
         if let contents = try? FileManager.default.contentsOfDirectory(atPath: project.path), contents.isEmpty {

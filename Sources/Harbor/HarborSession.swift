@@ -110,6 +110,7 @@ final class HarborSession {
     private let store = HarborStore()
     private var refreshTask: Task<Void, Never>?
     private var storeObserver: NSObjectProtocol?
+    private var externalObserver: NSObjectProtocol?
     private var noteSaveTask: Task<Void, Never>?
 
     var selectedProject: TrackedProject? {
@@ -236,6 +237,15 @@ final class HarborSession {
                 self?.reloadAfterStoreMove()
             }
         }
+        externalObserver = DistributedNotificationCenter.default().addObserver(
+            forName: HarborRules.externalChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.reloadAfterExternalChange()
+            }
+        }
         Task { @MainActor in
             if ServiceOnboarding.shouldPresentOnLaunch() {
                 shell.showServiceOnboarding = true
@@ -254,7 +264,7 @@ final class HarborSession {
             var grouped: [String: TrackedProject] = [:]
             for checkout in discovered {
                 guard let origin = checkout.origin, let owner = origin.owner, let repo = origin.repo else { continue }
-                let hostname = Self.canonicalHost(origin.host ?? "github.com", hosts: hosts)
+                let hostname = HarborRules.canonicalHost(origin.host ?? "github.com", hosts: hosts)
                 guard hostname.contains("github") || hosts.contains(where: { $0.matches(origin.host ?? "") && $0.looksLikeGitHub }) else { continue }
                 let id = "\(hostname)/\(owner)/\(repo)"
                 var project = grouped[id] ?? TrackedProject(
@@ -474,12 +484,11 @@ final class HarborSession {
         var skipped = 0
         for url in urls {
             let path = url.standardizedFileURL.path
-            guard let checkout = RepoScanner.inspectCheckout(at: url),
-                  let project = trackedProject(from: checkout, hosts: hosts, accounts: accounts)
-            else {
+            guard let checkout = RepoScanner.inspectCheckout(at: url) else {
                 skipped += 1
                 continue
             }
+            let project = HarborRules.trackedProject(from: checkout, hosts: hosts, accounts: accounts)
             store.addRepo(projectId: projectId, repoId: project.id, checkoutPath: path)
             if let index = discoveredRepos.firstIndex(where: { $0.id == project.id }) {
                 if !discoveredRepos[index].checkouts.contains(where: { $0.path == path }) {
@@ -535,7 +544,7 @@ final class HarborSession {
         NoteImageStore.deleteProject(projectId: id)
         let assets = store.assets(for: id)
         store.deleteProject(id: id)
-        assets.forEach(trashCopy)
+        assets.forEach { HarborRules.trashCopy(of: $0, store: store) }
         userProjects = store.userProjects()
         projects = trackedAddedRepos(from: discoveredRepos)
         if selectedUserProjectId == id {
@@ -587,7 +596,7 @@ final class HarborSession {
             var repo = discovered.first(where: { $0.id == membership.repoId })
                 ?? discovered.first(where: { $0.checkouts.contains(where: { $0.path == membership.checkoutPath }) })
             if repo == nil, let checkout = RepoScanner.inspectCheckout(at: URL(fileURLWithPath: membership.checkoutPath)) {
-                repo = trackedProject(from: checkout, hosts: hosts, accounts: accounts)
+                repo = HarborRules.trackedProject(from: checkout, hosts: hosts, accounts: accounts)
             }
             guard var repo else { continue }
             if let index = repo.checkouts.firstIndex(where: { $0.path == membership.checkoutPath }) {
@@ -617,31 +626,17 @@ final class HarborSession {
         guard let projectId = selectedProjectId ?? selectedUserProjectId else { return }
         let title = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        let task = ProjectTask(
-            id: UUID().uuidString,
-            projectId: projectId,
-            title: title,
-            notes: "",
-            status: .open,
-            createdAt: Date(),
-            doneAt: nil,
-            sourceItemId: nil
-        )
+        let task = HarborRules.newTask(projectId: projectId, title: title)
         store.upsert(task)
         newTaskTitle = ""
         loadTasks()
     }
 
     func toggle(_ task: ProjectTask) {
-        var next = task
-        if next.status == .open {
-            next.status = .done
-            next.doneAt = Date()
-        } else {
-            next.status = .open
-            next.doneAt = nil
+        // Read again: it may have been edited or deleted outside the app.
+        if let current = store.task(id: task.id) {
+            store.upsert(HarborRules.setting(task.status == .open ? .done : .open, on: current))
         }
-        store.upsert(next)
         loadTasks()
     }
 
@@ -707,20 +702,11 @@ final class HarborSession {
 
     func removeProjectAsset(_ asset: ProjectAsset) {
         store.deleteAsset(id: asset.id)
-        trashCopy(of: asset)
+        HarborRules.trashCopy(of: asset, store: store)
         if detailSelection == .asset(asset.id) {
             detailSelection = nil
         }
         loadProjectAssets()
-    }
-
-    /// Harbor's own copy goes to the Trash once no row points at it.
-    /// A linked original is left alone.
-    private func trashCopy(of asset: ProjectAsset) {
-        guard asset.target.hasPrefix("/"), !store.hasAsset(target: asset.target) else { return }
-        let file = URL(fileURLWithPath: asset.target)
-        guard HarborFiles.isCopy(file) else { return }
-        try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
     }
 
     func openProjectAsset(_ asset: ProjectAsset) {
@@ -1022,6 +1008,27 @@ final class HarborSession {
         Task { items = await ChannelBridge.cachedItems() }
     }
 
+    /// Something outside the app wrote to the store.
+    private func reloadAfterExternalChange() {
+        userProjects = store.userProjects()
+        projects = trackedAddedRepos(from: discoveredRepos)
+        if let id = selectedUserProjectId, !userProjects.contains(where: { $0.id == id }) {
+            selectedUserProjectId = nil
+        }
+        if let id = selectedProjectId, !projects.contains(where: { $0.id == id }) {
+            selectedProjectId = nil
+        }
+        loadTasks()
+        loadProjectAssets()
+        loadProjectNotes()
+        loadProjectSlackChannels()
+        if store.mailRules() != mailRules {
+            applyMailRules()
+        } else {
+            Task { items = await ChannelBridge.cachedItems() }
+        }
+    }
+
     func selectTab(_ tab: WorkspaceTab) {
         if workspaceTab == .notes {
             saveSelectedNote()
@@ -1181,20 +1188,58 @@ final class HarborSession {
               var note = projectNotes.first(where: { $0.id == id })
         else { return }
         let nextRTF = noteBodyRTF.isEmpty ? nil : noteBodyRTF
-        guard note.title != noteTitleDraft || note.body != noteBodyDraft || note.bodyRTF != nextRTF else { return }
-        note.title = noteTitleDraft
-        note.body = noteBodyDraft
-        note.bodyRTF = nextRTF
-        note.updatedAt = Date()
+        let stored = store.isOpen ? store.note(id: id) : note
+        switch NoteSave.decide(base: note, stored: stored, title: noteTitleDraft, body: noteBodyDraft, rtf: nextRTF) {
+        case .nothing:
+            return
+        case .save(let next):
+            note = next
+        case .adopt(let current):
+            replaceNote(id: id, with: current)
+            showNote(current)
+            return
+        case .keepBoth(let copy):
+            guard store.upsert(copy) else {
+                Diagnostics.logError("Could not save a note to the store.")
+                return
+            }
+            replaceNote(id: id, with: stored)
+            projectNotes.insert(copy, at: 0)
+            showNote(copy)
+            return
+        case .gone:
+            replaceNote(id: id, with: nil)
+            selectedNoteId = nil
+            noteTitleDraft = ""
+            noteBodyDraft = ""
+            noteBodyRTF = Data()
+            noteEditorEpoch += 1
+            return
+        }
         guard store.upsert(note) else {
             // Keep the old in-memory copy so the next save tries again.
             Diagnostics.logError("Could not save a note to the store.")
             return
         }
-        if let index = projectNotes.firstIndex(where: { $0.id == id }) {
+        replaceNote(id: id, with: note)
+    }
+
+    private func replaceNote(id: String, with note: ProjectNote?) {
+        guard let index = projectNotes.firstIndex(where: { $0.id == id }) else { return }
+        if let note {
             projectNotes[index] = note
             projectNotes.sort { $0.updatedAt > $1.updatedAt }
+        } else {
+            projectNotes.remove(at: index)
         }
+    }
+
+    private func showNote(_ note: ProjectNote) {
+        selectedNoteId = note.id
+        noteTitleDraft = note.title
+        noteBodyDraft = note.body
+        noteBodyRTF = note.bodyRTF ?? Data()
+        noteEditorEpoch += 1
     }
 
     func deleteSelectedNote() {
@@ -1427,50 +1472,4 @@ final class HarborSession {
         return project
     }
 
-    private func trackedProject(from checkout: DiscoveredCheckout, hosts: [SSHHost], accounts: [GitHubAccount]) -> TrackedProject? {
-        let path = URL(fileURLWithPath: checkout.path).standardizedFileURL.path
-        let origin = checkout.origin
-        let hostname: String
-        let owner: String
-        let repo: String
-        let id: String
-        if let origin, let originOwner = origin.owner, let originRepo = origin.repo {
-            hostname = Self.canonicalHost(origin.host ?? "github.com", hosts: hosts)
-            owner = originOwner
-            repo = originRepo
-            id = "\(hostname)/\(owner)/\(repo)"
-        } else {
-            hostname = "local"
-            owner = "local"
-            repo = checkout.name
-            id = "local:\(path)"
-        }
-        return TrackedProject(
-            id: id,
-            hostname: hostname,
-            owner: owner,
-            repo: repo,
-            originURL: origin?.url ?? "",
-            usesSSH: origin?.usesSSH ?? false,
-            sshAlias: hosts.first(where: { $0.matches(origin?.host ?? hostname) })?.primaryAlias,
-            account: accounts.first?.user,
-            defaultBranch: nil,
-            checkouts: [CheckoutInfo(path: path, branch: checkout.branch, dirty: false)],
-            worktrees: [],
-            localBranches: [],
-            originBranches: [],
-            pullRequests: [],
-            lastRefresh: nil,
-            stale: false,
-            statusNote: nil
-        )
-    }
-
-    nonisolated private static func canonicalHost(_ host: String, hosts: [SSHHost]) -> String {
-        if let match = hosts.first(where: { $0.matches(host) }) {
-            return match.hostName ?? host
-        }
-        if host.contains("github") { return host.contains(".") ? host : "github.com" }
-        return host
-    }
 }
